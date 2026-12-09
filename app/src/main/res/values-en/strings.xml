@@ -359,9 +359,7 @@
 		*.apk\n\n
 
         <b>*On Android 13 or above, when operating multiple exporting / importing, need to grant data and obb permissions in its respective page in advance.</b> \n\n
-Through the sharing function of this app, you can share the app or installation package to the other party. The LAN sharing function of this application
-        supports the sharing of any file in the local external storage at the same time. When sharing through the file manager or other applications,
-        select this application to send it directly to the other party, and the files received by the receiving end will be saved to the export path.\n\n
+        Apps and APK files can be shared through the Android system share sheet. Built-in legacy LAN sending and receiving are disabled.\n\n
 
         Open source:\n
          https://github.com/ghmxr/apkextractor \n\n

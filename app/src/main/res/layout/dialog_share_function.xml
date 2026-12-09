@@ -16,31 +16,6 @@
         android:layout_marginTop="20dp">
 
         <LinearLayout
-            android:id="@+id/dialog_share_direct"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_horizontal"
-            android:background="?attr/selectableItemBackground">
-
-            <ImageView
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:src="@drawable/icon_local_net" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="@color/colorHighLightText"
-                android:textSize="14sp"
-                android:layout_marginTop="10dp"
-                android:text="@string/dialog_share_selection_self" />
-        </LinearLayout>
-
-        <LinearLayout
             android:id="@+id/dialog_share_system"
             android:layout_width="0dp"
             android:layout_height="wrap_content"

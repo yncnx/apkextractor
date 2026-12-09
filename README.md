@@ -5,7 +5,7 @@
         Android/obb/
         *.apk
 
-通过本应用的分享功能，可以将APP或者安装包分享给对方。本应用的局域网分享功能同时支持分享本地外置存储中的任何一个文件，通过文件管理器或其他应用分享时选择本应用即可直接发送给对方，接收端接收到的文件将会保存至导出路径。
+可以通过 Android 系统分享发送应用或安装包。此 fork 的源码已停用旧版内置局域网直传和接收；历史发布的 APK 不包含此改动。
 
 其他功能特点：
 
@@ -30,7 +30,7 @@ This is a small tool for Android platform to quickly query, export (extract) or 
 		Android/obb/
 		*.apk
 
-Through the sharing function of this app, you can share the app or installation package to the other party. The LAN sharing function of this application supports the sharing of any file in the local external storage at the same time. When sharing through the file manager or other applications, select this application to send it directly to the other party, and the files received by the receiving end will be saved to the export path.
+Apps and APK files can be shared through the Android system share sheet. This fork disables built-in legacy LAN sending and receiving; previously released APKs do not include this change.
 
 
 

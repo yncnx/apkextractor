@@ -1,24 +1,19 @@
 package com.github.ghmxr.apkextractor.ui;
 
-import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
-import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 
 import com.github.ghmxr.apkextractor.Global;
 import com.github.ghmxr.apkextractor.R;
-import com.github.ghmxr.apkextractor.activities.FileSendActivity;
 import com.github.ghmxr.apkextractor.items.FileItem;
-import com.github.ghmxr.apkextractor.items.IpMessage;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
 
 import java.io.File;
@@ -50,7 +45,6 @@ public class ShareSelectionDialog extends Dialog implements View.OnClickListener
             window.setBackgroundDrawableResource(android.R.color.transparent);
             window.setWindowAnimations(R.style.DialogAnimStyle);
         }
-        findViewById(R.id.dialog_share_direct).setOnClickListener(this);
         findViewById(R.id.dialog_share_system).setOnClickListener(this);
         findViewById(R.id.dialog_share_cancel).setOnClickListener(this);
     }
@@ -60,25 +54,6 @@ public class ShareSelectionDialog extends Dialog implements View.OnClickListener
         switch (v.getId()) {
             default:
                 break;
-            case R.id.dialog_share_direct: {
-                try {
-                    IpMessage testIpMessage = IpMessage.getSendingFileRequestIpMessgae(context, this.fileItems);
-                    if (testIpMessage.toProtocolString().length() > 65530) {
-                        ToastManager.showToast(context, context.getResources().getString(R.string.info_udp_too_long), Toast.LENGTH_SHORT);
-                        return;
-                    }
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-
-                Intent intent = new Intent(context, FileSendActivity.class);
-                if (!(context instanceof Activity)) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                }
-                FileSendActivity.setSendingFiles(this.fileItems);//FileSendActivity不能写跨进程否则静态方法传值无效
-                context.startActivity(intent);
-            }
-            break;
             case R.id.dialog_share_system: {
                 ArrayList<Uri> uris = new ArrayList<>();
                 for (FileItem fileItem : fileItems) {

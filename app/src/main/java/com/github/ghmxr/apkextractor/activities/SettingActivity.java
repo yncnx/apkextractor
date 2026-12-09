@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
@@ -65,8 +64,6 @@ public class SettingActivity extends BaseActivity implements View.OnClickListene
         findViewById(R.id.settings_path_area).setOnClickListener(this);
         findViewById(R.id.settings_about_area).setOnClickListener(this);
         findViewById(R.id.settings_language_area).setOnClickListener(this);
-        findViewById(R.id.settings_port_number_area).setOnClickListener(this);
-        findViewById(R.id.settings_device_name_area).setOnClickListener(this);
         findViewById(R.id.settings_extension_area).setOnClickListener(this);
         findViewById(R.id.settings_package_scope_area).setOnClickListener(this);
         findViewById(R.id.settings_package_name_separator_area).setOnClickListener(this);
@@ -311,79 +308,6 @@ public class SettingActivity extends BaseActivity implements View.OnClickListene
                 });
             }
             break;
-            case R.id.settings_port_number_area: {
-                View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_port_number, null);
-                final AlertDialog dialog = new AlertDialog.Builder(this)
-                        .setTitle(getResources().getString(R.string.activity_settings_port_number))
-                        .setView(dialogView)
-                        .setPositiveButton(getResources().getString(R.string.dialog_button_confirm), null)
-                        .setNegativeButton(getResources().getString(R.string.dialog_button_cancel), new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                            }
-                        })
-                        .create();
-                final EditText editText = dialogView.findViewById(R.id.dialog_port_edit);
-                editText.setText(String.valueOf(SPUtil.getPortNumber(this)));
-                dialog.show();
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        String value = editText.getText().toString().trim();
-                        try {
-                            if (TextUtils.isEmpty(value)) {
-                                ToastManager.showToast(SettingActivity.this, getResources().getString(R.string.activity_settings_port_unknown), Toast.LENGTH_SHORT);
-                                return;
-                            }
-                            final int port = Integer.parseInt(value);
-                            if (port < 1024 || port > 65535) {
-                                ToastManager.showToast(SettingActivity.this, getResources().getString(R.string.activity_settings_port_invalid), Toast.LENGTH_SHORT);
-                                return;
-                            }
-                            editor.putInt(Constants.PREFERENCE_NET_PORT, port);
-                            editor.apply();
-                            dialog.cancel();
-                            refreshSettingValues();
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                            ToastManager.showToast(SettingActivity.this, e.toString(), Toast.LENGTH_SHORT);
-                            return;
-                        }
-                    }
-                });
-            }
-            break;
-            case R.id.settings_device_name_area: {
-                View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_device_name, null);
-                final EditText editText = dialogView.findViewById(R.id.dialog_device_name_edit);
-                editText.setText(SPUtil.getDeviceName(SettingActivity.this));
-                final AlertDialog dialog = new AlertDialog.Builder(this)
-                        .setTitle(getResources().getString(R.string.activity_settings_device_name))
-                        .setView(dialogView)
-                        .setPositiveButton(getResources().getString(R.string.dialog_button_confirm), null)
-                        .setNegativeButton(getResources().getString(R.string.dialog_button_cancel), new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                            }
-                        })
-                        .create();
-                dialog.show();
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        String value = editText.getText().toString().trim();
-                        if (TextUtils.isEmpty(value)) {
-                            ToastManager.showToast(SettingActivity.this, getResources().getString(R.string.dialog_settings_device_name_invalid), Toast.LENGTH_SHORT);
-                            return;
-                        }
-                        editor.putString(Constants.PREFERENCE_DEVICE_NAME, value);
-                        editor.apply();
-                        dialog.cancel();
-                        refreshSettingValues();
-                    }
-                });
-            }
-            break;
             case R.id.settings_extension_area: {
                 new CompressExtensionDialog(this, SPUtil.getCompressingExtensionName(this),
                         new CompressExtensionDialog.OnConfirmedCallback() {
@@ -566,8 +490,6 @@ public class SettingActivity extends BaseActivity implements View.OnClickListene
                 break;
         }
         ((TextView) findViewById(R.id.settings_language_value)).setText(language_value);
-        ((TextView) findViewById(R.id.settings_port_number_value)).setText(String.valueOf(SPUtil.getPortNumber(this)));
-        ((TextView) findViewById(R.id.settings_device_name_value)).setText(SPUtil.getDeviceName(this));
         ((TextView) findViewById(R.id.settings_extension_value)).setText(SPUtil.getCompressingExtensionName(this));
         final int value_package_scope = settings.getInt(Constants.PREFERENCE_PACKAGE_SCOPE, Constants.PREFERENCE_PACKAGE_SCOPE_DEFAULT);
         TextView tv_package_scope = findViewById(R.id.settings_package_scope_value);

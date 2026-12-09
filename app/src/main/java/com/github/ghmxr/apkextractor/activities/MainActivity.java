@@ -248,15 +248,6 @@ public class MainActivity extends BaseActivity implements View.OnClickListener, 
         switch (menuItem.getItemId()) {
             default:
                 break;
-            case R.id.nav_receive: {
-                /*if (Build.VERSION.SDK_INT >= 23 && PermissionChecker.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PermissionChecker.PERMISSION_GRANTED) {
-                    Global.showRequestingWritePermissionSnackBar(this);
-                    requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 0);
-                    return false;
-                }*/
-                startActivityForResult(new Intent(this, FileReceiveActivity.class), REQUEST_CODE_RECEIVING_FILES);
-            }
-            break;
             case R.id.nav_settings: {
                 startActivityForResult(new Intent(this, SettingActivity.class), REQUEST_CODE_SETTINGS);
             }
@@ -297,7 +288,6 @@ public class MainActivity extends BaseActivity implements View.OnClickListener, 
     }
 
     private static final int REQUEST_CODE_SETTINGS = 0;
-    private static final int REQUEST_CODE_RECEIVING_FILES = 1;
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
@@ -313,12 +303,6 @@ public class MainActivity extends BaseActivity implements View.OnClickListener, 
                     //recreate();
                     finish();
                     startActivity(new Intent(this, MainActivity.class));
-                }
-            }
-            break;
-            case REQUEST_CODE_RECEIVING_FILES: {
-                if (resultCode == RESULT_OK) {
-                    sendBroadcast(new Intent(Constants.ACTION_REFRESH_IMPORT_ITEMS_LIST));
                 }
             }
             break;
