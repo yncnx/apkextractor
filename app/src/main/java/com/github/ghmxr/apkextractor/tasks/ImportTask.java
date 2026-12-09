@@ -5,7 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
-import android.text.TextUtils;
+import android.util.Log;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -22,15 +22,19 @@ import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
 import com.github.ghmxr.apkextractor.utils.OutputUtil;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.github.ghmxr.apkextractor.utils.StorageUtil;
+import com.github.ghmxr.apkextractor.utils.ZipRestoreDocuments;
+import com.github.ghmxr.apkextractor.utils.ZipRestorePath;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -50,8 +54,8 @@ public class ImportTask extends Thread {
     private long speed_bytes = 0;
     private long speed_check_time = 0;
     private final boolean isExternal;
-    private ImportItem currentWritingApk;
     private final LinkedList<ImportItem> apkItems = new LinkedList<>();
+    private final HashSet<String> restoredPackages = new HashSet<>();
 
     //    @Deprecated private final StringBuilder error_info = new StringBuilder();
     private final ArrayList<String> error_info_list = new ArrayList<>();
@@ -74,68 +78,46 @@ public class ImportTask extends Thread {
         for (ImportItem importItem : importItemArrayList) {
             if (isInterrupted) break;
             if (importItem.getImportType() != ImportItem.ImportType.ZIP) continue;
-            boolean clearedCache = false;
+            FileItem source = importItem.getFileItem();
+            String archivePath = source.getPath();
             try {
-                final boolean canAccessByZipFile = importItem.getFileItem().isFileInstance();
-                if (canAccessByZipFile) {
-                    ZipFile zipFile = new ZipFile(importItem.getFileItem().getFile());
-                    Enumeration<? extends ZipEntry> entries = zipFile.entries();
-                    ZipEntry zipEntry;
-                    while (entries.hasMoreElements() && !isInterrupted) {
-                        zipEntry = entries.nextElement();
-                        try {
-                            InputStream zipInputStream = zipFile.getInputStream(zipEntry);
-                            dealWithZipEntry(importItem, zipEntry, zipInputStream);
-                            if (!clearedCache) {
-                                if (clearDataObbCacheForZipEntry(zipEntry)) {
-                                    clearedCache = true;
-                                }
+                if (source.isFileInstance()) {
+                    ZipFile archive = new ZipFile(source.getFile());
+                    try {
+                        Enumeration<? extends ZipEntry> entries = archive.entries();
+                        while (!isInterrupted && entries.hasMoreElements()) {
+                            ZipEntry entry = entries.nextElement();
+                            currentWritePath = archivePath;
+                            try (InputStream input = archive.getInputStream(entry)) {
+                                dealWithZipEntry(importItem, entry, input);
+                            } catch (Exception e) {
+                                putErrorLogsAndClear(e);
                             }
-                            zipInputStream.close();
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                            putErrorLogsAndClear(e);
                         }
+                    } finally {
+                        // ZipFile 在 API 19 前没有实现 Closeable。
+                        archive.close();
                     }
-                    zipFile.close();
                 } else {
-                    ZipInputStream zipInputStream = new ZipInputStream(importItem.getFileItem().getInputStream());
-                    ZipEntry zipEntry = zipInputStream.getNextEntry();
-                    while (zipEntry != null && !isInterrupted) {
-                        try {
-                            dealWithZipEntry(importItem, zipEntry, zipInputStream);
-                            if (!clearedCache) {
-                                if (clearDataObbCacheForZipEntry(zipEntry)) {
-                                    clearedCache = true;
-                                }
+                    try (ZipInputStream archive = new ZipInputStream(source.getInputStream())) {
+                        ZipEntry entry;
+                        while (!isInterrupted && (entry = archive.getNextEntry()) != null) {
+                            currentWritePath = archivePath;
+                            try {
+                                dealWithZipEntry(importItem, entry, archive);
+                            } catch (Exception e) {
+                                putErrorLogsAndClear(e);
                             }
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                            putErrorLogsAndClear(e);
                         }
-                        if (!isInterrupted) zipEntry = zipInputStream.getNextEntry();
-                        else break;
                     }
-                    zipInputStream.close();
                 }
             } catch (Exception e) {
-                e.printStackTrace();
-
-                error_info_list.add(importItem.getFileItem().getPath() + ":" + e);
+                currentWritePath = archivePath;
+                putErrorLogsAndClear(e);
             }
-
         }
         if (isInterrupted) {
-            try {
-                if (currentWrtingFileItem != null) {
-                    currentWrtingFileItem.delete();
-                }
-                if (currentWritingApk != null) {
-                    apkItems.remove(currentWritingApk);
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
+            discardIncompleteFile();
         } else {
             //向全局列表添加本次导出的apk的引用内容，以避免重新刷新递归扫描
             Global.item_list.addAll(apkItems);
@@ -165,201 +147,141 @@ public class ImportTask extends Thread {
         }
     }
 
-    private void dealWithZipEntry(ImportItem importItem, ZipEntry zipEntry, InputStream zipInputStream) throws Exception {
-        String entryPath = zipEntry.getName().replace("\\", "/");
-        if ((entryPath.toLowerCase().startsWith("android/data")) && !zipEntry.isDirectory() && importItem.importData) {
-            unZipToFile(zipInputStream, entryPath);
-        } else if ((entryPath.toLowerCase().startsWith("android/obb")) && !zipEntry.isDirectory() && importItem.importObb) {
-            unZipToFile(zipInputStream, entryPath);
-        } else if ((entryPath.toLowerCase().endsWith(".apk")) && !zipEntry.isDirectory() && !entryPath.contains("/") && importItem.importApk) {
-            OutputStream outputStream;
-            final String fileName = entryPath.substring(entryPath.lastIndexOf("/") + 1);
-            if (isExternal) {
-                String writeFileName = getApkFileNameWithNum(fileName);
-                DocumentFile checkFile = DocumentFileUtil.findDocumentFile(OutputUtil.getExportPathDocumentFile(context), writeFileName);
-                while (checkFile != null && checkFile.exists()) {
-                    apk_num++;
-                    writeFileName = getApkFileNameWithNum(fileName);
-                    checkFile = DocumentFileUtil.findDocumentFile(OutputUtil.getExportPathDocumentFile(context), writeFileName);
-                }
-                DocumentFile writeDocumentFile = OutputUtil.getExportPathDocumentFile(context)
-                        .createFile("application/vnd.android.package-archive", writeFileName);
-                outputStream = OutputUtil.getOutputStreamForDocumentFile(context
-                        , writeDocumentFile);
-                currentWritePath = SPUtil.getDisplayingExportPath(context) + "/" + writeFileName;
-                currentWrtingFileItem = FileItem.createFileItemInstance(writeDocumentFile);
-                apkUri = writeDocumentFile.getUri();
-                postProgressToCallback();
-            } else {
-                String writePath = SPUtil.getInternalSavePath(context) + "/" + getApkFileNameWithNum(fileName);
-                File writeFile = new File(writePath);
-                while (writeFile.exists()) {
-                    apk_num++;
-                    writeFile = new File(SPUtil.getInternalSavePath(context) + "/" + getApkFileNameWithNum(fileName));
-                }
-                currentWritePath = writeFile.getAbsolutePath();
-                currentWrtingFileItem = FileItem.createFileItemInstance(writeFile);
-                postProgressToCallback();
-                File export_path = new File(SPUtil.getInternalSavePath(context));
-                if (!export_path.exists()) {
-                    export_path.mkdirs();
-                }
-                outputStream = new FileOutputStream(writeFile);
-                if (Build.VERSION.SDK_INT <= 23) apkUri = Uri.fromFile(writeFile);
-                else
-                    apkUri = EnvironmentUtil.getUriForFileByFileProvider(context, writeFile);
+    private void dealWithZipEntry(ImportItem importItem, ZipEntry zipEntry, InputStream input) throws Exception {
+        if (zipEntry.isDirectory()) return;
+        ZipRestorePath path = ZipRestorePath.parse(zipEntry.getName());
+        if (path == null) return;
+        switch (path.getKind()) {
+            case DATA:
+                if (!importItem.importData) return;
+                break;
+            case OBB:
+                if (!importItem.importObb) return;
+                break;
+            case APK:
+                if (importItem.importApk) restoreApk(input, path.getFileName());
+                return;
+        }
+        restoreDataObb(input, path);
+        if (!isInterrupted && restoredPackages.add(path.getPackageName())) {
+            GetDataObbTask.removeDataObbSizeCache(path.getPackageName());
+        }
+    }
+
+    private void restoreApk(InputStream input, String fileName) throws Exception {
+        OutputStream output;
+        Uri restoredUri;
+        if (isExternal) {
+            DocumentFile parent = OutputUtil.getExportPathDocumentFile(context);
+            String writeFileName = getApkFileNameWithNum(fileName);
+            while (DocumentFileUtil.findDocumentFile(parent, writeFileName) != null) {
+                if (isInterrupted) return;
+                apk_num++;
+                writeFileName = getApkFileNameWithNum(fileName);
             }
-            BufferedOutputStream bufferedOutputStream = new BufferedOutputStream(outputStream);
+            DocumentFile document = parent.createFile("application/vnd.android.package-archive", writeFileName);
+            if (document == null) throw new IOException("Cannot create the restored APK");
+            currentWrtingFileItem = FileItem.createFileItemInstance(document);
+            currentWritePath = SPUtil.getDisplayingExportPath(context) + "/" + writeFileName;
+            restoredUri = document.getUri();
+            output = OutputUtil.getOutputStreamForDocumentFile(context, document);
+        } else {
+            File directory = new File(SPUtil.getInternalSavePath(context));
+            if (!directory.isAbsolute()) throw new IOException("Invalid APK restore directory");
+            directory = directory.getCanonicalFile();
+            ensureDirectory(directory);
+            File file = new File(directory, getApkFileNameWithNum(fileName));
+            while (!file.createNewFile()) {
+                if (isInterrupted) return;
+                apk_num++;
+                file = new File(directory, getApkFileNameWithNum(fileName));
+            }
+            currentWrtingFileItem = FileItem.createFileItemInstance(file);
+            currentWritePath = file.getPath();
+            ZipRestorePath.requireUnredirected(file);
+            restoredUri = Build.VERSION.SDK_INT <= 23 ? Uri.fromFile(file)
+                    : EnvironmentUtil.getUriForFileByFileProvider(context, file);
+            output = new FileOutputStream(file);
+        }
+        copyRestoredFile(input, output);
+        if (!isInterrupted) {
+            apkItems.add(new ImportItem(currentWrtingFileItem));
+            apkUri = restoredUri;
+            currentWrtingFileItem = null;
+        }
+    }
+
+    private void discardIncompleteFile() {
+        FileItem pending = currentWrtingFileItem;
+        currentWrtingFileItem = null;
+        if (pending == null) return;
+        try {
+            File file = pending.getFile();
+            if (file != null) ZipRestorePath.requireUnredirected(file);
+            if (!pending.delete()) Log.w("ImportTask", "Cannot clean up the incomplete restore file");
+        } catch (Exception e) {
+            Log.w("ImportTask", "Cannot clean up the incomplete restore file", e);
+        }
+    }
+
+    private void putErrorLogsAndClear(Exception e) {
+        error_info_list.add(currentWritePath + ":" + e);
+        discardIncompleteFile();
+    }
+
+    private void restoreDataObb(InputStream input, ZipRestorePath path) throws Exception {
+        if (Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION
+                && PermissionChecker.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PermissionChecker.PERMISSION_GRANTED) {
+            File root = new File(StorageUtil.getMainExternalStoragePath());
+            File target = path.prepareLegacyFile(root);
+            currentWritePath = target.getPath();
+            File staged = File.createTempFile(".apkkit-restore-", ".part", target.getParentFile());
+            currentWrtingFileItem = FileItem.createFileItemInstance(staged);
+            if (!staged.getParentFile().equals(path.resolveLegacyFile(root).getParentFile())) {
+                throw new IOException("ZIP restore directory changed");
+            }
+            ZipRestorePath.requireUnredirected(staged);
+            copyRestoredFile(input, new FileOutputStream(staged));
+            if (!isInterrupted) {
+                path.commitLegacyFile(root, staged);
+                currentWrtingFileItem = null;
+            }
+        } else {
+            ZipRestoreDocuments destination = ZipRestoreDocuments.resolve(path, true);
+            DocumentFile document = destination.findFile();
+            if (document == null) {
+                document = destination.createFile();
+                currentWrtingFileItem = FileItem.createFileItemInstance(document);
+            }
+            if (!document.isFile() || !document.canWrite()) {
+                throw new IOException("ZIP restore target is not a writable document file");
+            }
+            currentWritePath = DocumentFileUtil.getDisplayPathForDataObbDocumentFile(document);
+            copyRestoredFile(input, context.getContentResolver().openOutputStream(document.getUri(), "wt"));
+            if (!isInterrupted) currentWrtingFileItem = null;
+        }
+    }
+
+    private static void ensureDirectory(File directory) throws IOException {
+        if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
+            throw new IOException("Cannot create the ZIP restore directory");
+        }
+    }
+
+    private void copyRestoredFile(InputStream input, OutputStream outputStream) throws IOException {
+        if (outputStream == null) throw new IOException("Cannot open ZIP restore output");
+        try (BufferedOutputStream output = new BufferedOutputStream(outputStream)) {
+            postProgressToCallback();
             byte[] buffer = new byte[1024];
             int len;
-            while ((len = zipInputStream.read(buffer)) != -1 && !isInterrupted) {
-                bufferedOutputStream.write(buffer, 0, len);
+            while (!isInterrupted && (len = input.read(buffer)) != -1) {
+                output.write(buffer, 0, len);
                 progress += len;
                 checkSpeedAndPostToCallback(len);
                 checkProgressAndPostToCallback();
             }
-            bufferedOutputStream.flush();
-            bufferedOutputStream.close();
-            currentWritingApk = new ImportItem(currentWrtingFileItem);
-            apkItems.add(currentWritingApk);
-            if (!isInterrupted) {
-                currentWrtingFileItem = null;
-                currentWritingApk = null;
-            }
         }
-
-
-    }
-
-
-    private void putErrorLogsAndClear(Exception e) {
-        error_info_list.add(currentWritePath + ":" + e);
-
-        try {
-            currentWrtingFileItem.delete();
-            if (currentWritingApk != null) {
-                apkItems.remove(currentWritingApk);
-            }
-        } catch (Exception ee) {
-        }
-    }
-
-    private void unZipToFile(InputStream zipInputStream, String entryPath) throws Exception {
-        String writePath = StorageUtil.getMainExternalStoragePath() + "/" + entryPath;
-        currentWritePath = writePath;
-        OutputStream outputStream;
-        postProgressToCallback();
-        if (Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION && PermissionChecker.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PermissionChecker.PERMISSION_GRANTED) {
-            File writeFile = new File(writePath);
-            currentWrtingFileItem = FileItem.createFileItemInstance(writeFile);
-            File folder = new File(StorageUtil.getMainExternalStoragePath() + "/" + entryPath.substring(0, entryPath.lastIndexOf("/")));
-            if (!folder.exists()) folder.mkdirs();
-            outputStream = new BufferedOutputStream(new FileOutputStream(writeFile));
-        } else if (Build.VERSION.SDK_INT < Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
-            final String formattedEntryPath = entryPath.toLowerCase();
-            DocumentFile writingParentDocumentFile = null;
-            String segments = null;
-            if (formattedEntryPath.startsWith("android/data/")) {
-                segments = entryPath.substring("android/data/".length(), entryPath.lastIndexOf("/"));
-                writingParentDocumentFile = DocumentFileUtil.getDataDocumentFile();
-            }
-            if (formattedEntryPath.startsWith("android/obb/")) {
-                segments = entryPath.substring("android/obb/".length(), entryPath.lastIndexOf("/"));
-                writingParentDocumentFile = DocumentFileUtil.getObbDocumentFile();
-            }
-            if (writingParentDocumentFile == null || TextUtils.isEmpty(segments)) return;
-
-            final String fileName = entryPath.substring(entryPath.lastIndexOf("/") + 1);
-
-            DocumentFile documentFileBySegments = DocumentFileUtil.getDocumentFileBySegments(writingParentDocumentFile, segments);
-            DocumentFile check_documentFile = DocumentFileUtil.findDocumentFile(documentFileBySegments, fileName);
-            if (check_documentFile != null) {
-                check_documentFile.delete();
-            }
-
-            DocumentFile writingDocumentFile = documentFileBySegments.createFile("", fileName);
-
-            if (writingDocumentFile == null) {
-                throw new RuntimeException("Can not obtain DocumentFile instance for " + DocumentFileUtil.getDisplayPathForDataObbDocumentFile(writingParentDocumentFile) + "/" + segments);
-            }
-            currentWritePath = DocumentFileUtil.getDisplayPathForDataObbDocumentFile(writingDocumentFile);
-            currentWrtingFileItem = FileItem.createFileItemInstance(writingDocumentFile);
-            outputStream = OutputUtil.getOutputStreamForDocumentFile(context, writingDocumentFile);
-        } else {
-
-            final String formattedEntryPath = entryPath.toLowerCase();
-            final String packageName = EnvironmentUtil.getResolvedPackageNameOfEntryPath(formattedEntryPath);
-            DocumentFile writingParentDocumentFile = null;
-            String segments = null;
-            if (formattedEntryPath.startsWith("android/data/")) {
-                try {
-                    segments = entryPath.substring(("android/data/" + packageName + "/").length(), entryPath.lastIndexOf("/"));
-                } catch (Exception e) {
-                    //
-                }
-                writingParentDocumentFile = DocumentFileUtil.getDataDocumentFileOf(packageName);
-            }
-            if (formattedEntryPath.startsWith("android/obb/")) {
-                try {
-                    segments = entryPath.substring(("android/obb/" + packageName + "/").length(), entryPath.lastIndexOf("/"));
-                } catch (Exception e) {
-                    //
-                }
-                writingParentDocumentFile = DocumentFileUtil.getObbDocumentFileOf(packageName);
-            }
-
-            final String fileName = entryPath.substring(entryPath.lastIndexOf("/") + 1);
-
-            DocumentFile documentFileBySegments = DocumentFileUtil.getDocumentFileBySegments(writingParentDocumentFile, segments);
-            DocumentFile check_documentFile = DocumentFileUtil.findDocumentFile(documentFileBySegments, fileName);
-            if (check_documentFile != null) {
-                check_documentFile.delete();
-            }
-
-            DocumentFile writingDocumentFile = documentFileBySegments.createFile("", fileName);
-
-            if (writingDocumentFile == null) {
-                throw new RuntimeException("Can not obtain DocumentFile instance for " + DocumentFileUtil.getDisplayPathForDataObbDocumentFile(writingParentDocumentFile)
-                        + (segments == null ? "" : "/" + segments) + "/" + fileName);
-            }
-            currentWritePath = DocumentFileUtil.getDisplayPathForDataObbDocumentFile(writingDocumentFile);
-            currentWrtingFileItem = FileItem.createFileItemInstance(writingDocumentFile);
-            outputStream = OutputUtil.getOutputStreamForDocumentFile(context, writingDocumentFile);
-        }
-
-        if (outputStream == null) {
-            throw new RuntimeException("Can not obtain output stream instance, please check writing permission");
-        }
-
-        byte[] buffer = new byte[1024];
-        int len;
-        while ((len = zipInputStream.read(buffer)) != -1 && !isInterrupted) {
-            outputStream.write(buffer, 0, len);
-            progress += len;
-            checkSpeedAndPostToCallback(len);
-            checkProgressAndPostToCallback();
-        }
-        outputStream.flush();
-        outputStream.close();
-        if (!isInterrupted) currentWrtingFileItem = null;
-    }
-
-    private boolean clearDataObbCacheForZipEntry(ZipEntry zipEntry) {
-        try {
-            String entryPath = zipEntry.getName().replace("\\", "/");
-            String replaced_entry_path = null;
-            if (entryPath.toLowerCase().startsWith("android/data/")) {
-                replaced_entry_path = entryPath.substring("android/data/".length());
-            } else if (entryPath.toLowerCase().startsWith("android/obb/")) {
-                replaced_entry_path = entryPath.substring("android/obb/".length());
-            }
-            if (replaced_entry_path == null || !replaced_entry_path.contains("/")) return false;
-            final String packageName = replaced_entry_path.substring(0, replaced_entry_path.indexOf("/"));
-            return GetDataObbTask.removeDataObbSizeCache(packageName);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return false;
     }
 
     private void checkProgressAndPostToCallback() {

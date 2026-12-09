@@ -5,10 +5,13 @@ import androidx.annotation.NonNull;
 import com.github.ghmxr.apkextractor.items.FileItem;
 import com.github.ghmxr.apkextractor.items.ImportItem;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
@@ -32,88 +35,56 @@ public class ZipFileUtil {
         return zipFileInfo != null ? zipFileInfo : new ZipFileInfo();
     }
 
-    private static @NonNull
-    ZipFileInfo getZipFileInfoOfZipFile(ZipFile zipFile) {
-        ZipFileInfo zipFileInfo = new ZipFileInfo();
+    static @NonNull
+    ZipFileInfo getZipFileInfoOfZipFile(ZipFile zipFile) throws IOException {
+        ZipFileInfo info = new ZipFileInfo();
         try {
-            Enumeration<?> entries = zipFile.entries();
+            Enumeration<? extends ZipEntry> entries = zipFile.entries();
             while (entries.hasMoreElements()) {
-                ZipEntry zipEntry = (ZipEntry) entries.nextElement();
-                String entryPath = zipEntry.getName().replace("\\", "/");
-                if ((entryPath.toLowerCase().startsWith("android/data")) && !zipEntry.isDirectory()) {
-                    zipFileInfo.addEntry(entryPath);
-                    zipFileInfo.addDataSize(zipEntry.getSize());
-                } else if ((entryPath.toLowerCase().startsWith("android/obb")) && !zipEntry.isDirectory()) {
-                    zipFileInfo.addEntry(entryPath);
-                    zipFileInfo.addObbSize(zipEntry.getSize());
-                } else if ((entryPath.toLowerCase().endsWith(".apk")) && !entryPath.contains("/") && !zipEntry.isDirectory()) {
-                    zipFileInfo.addEntry(entryPath);
-                    zipFileInfo.addApkSize(zipEntry.getSize());
-                }
+                ZipEntry entry = entries.nextElement();
+                ZipRestorePath path = parseRestorableFile(entry);
+                if (path != null) info.addEntry(path, entry.getSize());
             }
-
-        } catch (Exception e) {
-            e.printStackTrace();
+        } finally {
+            // ZipFile 在 API 19 前没有实现 Closeable。
+            zipFile.close();
         }
-        return zipFileInfo;
+        return info;
     }
 
-    /**
-     * 获取一个zip文件中data或者obb的大小，为耗时阻塞方法
-     *
-     * @return 字节
-     */
-    private static @NonNull
-    ZipFileInfo getZipFileInfoOfZipInputStream(@NonNull InputStream inputStream) {
-        ZipFileInfo zipFileInfo = new ZipFileInfo();
-        try {
-            ZipInputStream zipInputStream = new ZipInputStream(inputStream);
-            ZipEntry zipEntry = zipInputStream.getNextEntry();
-            while (zipEntry != null) {
-                String entryPath = zipEntry.getName().replace("\\", "/");
-                if ((entryPath.toLowerCase().startsWith("android/data")) && !zipEntry.isDirectory()) {
-                    zipFileInfo.addEntry(entryPath);
-                    long total_this_file = 0;
-                    int len;
-                    byte[] buffer = new byte[1024];
-                    while ((len = zipInputStream.read(buffer)) != -1) {
-                        total_this_file += len;
-                    }
-                    zipFileInfo.addDataSize(total_this_file);
-                } else if (entryPath.toLowerCase().startsWith("android/obb") && !zipEntry.isDirectory()) {
-                    zipFileInfo.addEntry(entryPath);
-                    long total_this_file = 0;
-                    int len;
-                    byte[] buffer = new byte[1024];
-                    while ((len = zipInputStream.read(buffer)) != -1) {
-                        total_this_file += len;
-                    }
-                    zipFileInfo.addObbSize(total_this_file);
-                } else if (entryPath.toLowerCase().endsWith(".apk") && !zipEntry.isDirectory() && !entryPath.contains("/")) {
-                    zipFileInfo.addEntry(entryPath);
-                    long total_this_file = 0;
-                    int len;
-                    byte[] buffer = new byte[1024];
-                    while ((len = zipInputStream.read(buffer)) != -1) {
-                        total_this_file += len;
-                    }
-                    zipFileInfo.addApkSize(total_this_file);
-                }
-
-                zipEntry = zipInputStream.getNextEntry();
+    static @NonNull
+    ZipFileInfo getZipFileInfoOfZipInputStream(@NonNull InputStream inputStream) throws IOException {
+        ZipFileInfo info = new ZipFileInfo();
+        try (ZipInputStream zip = new ZipInputStream(inputStream)) {
+            byte[] buffer = new byte[1024];
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                ZipRestorePath path = parseRestorableFile(entry);
+                if (path == null) continue;
+                long size = 0;
+                int length;
+                while ((length = zip.read(buffer)) != -1) size += length;
+                info.addEntry(path, size);
             }
-            zipInputStream.close();
-        } catch (Exception e) {
-            e.printStackTrace();
         }
-        return zipFileInfo;
+        return info;
+    }
+
+    private static ZipRestorePath parseRestorableFile(ZipEntry entry) {
+        if (entry.isDirectory()) return null;
+        try {
+            return ZipRestorePath.parse(entry.getName());
+        } catch (IllegalArgumentException e) {
+            // 无效条目不参与预览；执行仍会拒绝并报告，不从缓存信任路径。
+            return null;
+        }
     }
 
     /**
      * 包含此zip包中的data,obb,apk信息
      */
     public static class ZipFileInfo {
-        private final ArrayList<String> entryPaths = new ArrayList<>();
+        private final ArrayList<ZipRestorePath> entries = new ArrayList<>();
         long dataSize = 0;
         long obbSize = 0;
         long apkSize = 0;
@@ -121,20 +92,19 @@ public class ZipFileUtil {
         private ZipFileInfo() {
         }
 
-        private void addEntry(String entryPath) {
-            entryPaths.add(entryPath);
-        }
-
-        private void addDataSize(long dataSize) {
-            this.dataSize += dataSize;
-        }
-
-        private void addObbSize(long obbSize) {
-            this.obbSize += obbSize;
-        }
-
-        private void addApkSize(long apkSize) {
-            this.apkSize += apkSize;
+        private void addEntry(ZipRestorePath path, long size) {
+            entries.add(path);
+            switch (path.getKind()) {
+                case DATA:
+                    dataSize += size;
+                    break;
+                case OBB:
+                    obbSize += size;
+                    break;
+                case APK:
+                    apkSize += size;
+                    break;
+            }
         }
 
         public long getDataSize() {
@@ -150,53 +120,20 @@ public class ZipFileUtil {
         }
 
         public @NonNull
-        ArrayList<String> getEntryPaths() {
-            return entryPaths;
+        List<ZipRestorePath> getEntries() {
+            return Collections.unmodifiableList(entries);
         }
 
         public @NonNull
         ArrayList<String> getResolvedPackageNames() {
             HashSet<String> hashSet = new HashSet<>();
-            for (String entryPath : entryPaths) {
-                String packageName = EnvironmentUtil.getResolvedPackageNameOfEntryPath(entryPath);
+            for (ZipRestorePath entry : entries) {
+                String packageName = entry.getPackageName();
                 if (packageName != null) {
                     hashSet.add(packageName);
                 }
             }
             return new ArrayList<>(hashSet);
         }
-
-        /*public @NonNull String getAlreadyExistingFilesInfoInMainStorage(@NonNull Context context){
-            StringBuilder builder=new StringBuilder();
-            try{
-                for(String s:entryPaths){
-                    if(!s.contains("/")&&s.endsWith(".apk")){
-                        if(SPUtil.getIsSaved2ExternalStorage(context)){
-                            DocumentFile documentFile=OutputUtil.getExportPathDocumentFile(context);
-                            DocumentFile writeDocumentFile=documentFile.findFile(s);
-                            if(writeDocumentFile!=null){
-                                builder.append(SPUtil.getDisplayingExportPath(context));
-                                builder.append("/");
-                                builder.append(s);
-                                builder.append("\n\n");
-                            }
-                        }else{
-                            File target=new File(SPUtil.getInternalSavePath(context)+"/"+s);
-                            if(target.exists()){
-                                builder.append(target.getAbsolutePath());
-                                builder.append("\n\n");
-                            }
-                        }
-                    }else{
-                        File exportWritingTarget=new File(StorageUtil.getMainExternalStoragePath()+"/"+s);
-                        if(exportWritingTarget.exists()){
-                            builder.append(exportWritingTarget.getAbsolutePath());
-                            builder.append("\n\n");
-                        }
-                    }
-                }
-            }catch (Exception e){e.printStackTrace();}
-            return builder.toString();
-        }*/
     }
 }

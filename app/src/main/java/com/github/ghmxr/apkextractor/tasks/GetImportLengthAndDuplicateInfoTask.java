@@ -11,10 +11,10 @@ import androidx.documentfile.provider.DocumentFile;
 import com.github.ghmxr.apkextractor.Global;
 import com.github.ghmxr.apkextractor.MyApplication;
 import com.github.ghmxr.apkextractor.items.ImportItem;
-import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
-import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
 import com.github.ghmxr.apkextractor.utils.StorageUtil;
 import com.github.ghmxr.apkextractor.utils.ZipFileUtil;
+import com.github.ghmxr.apkextractor.utils.ZipRestoreDocuments;
+import com.github.ghmxr.apkextractor.utils.ZipRestorePath;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -49,7 +49,6 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
                 if (zipFileInfo == null) {
                     zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
                 }
-//                List<String> entryPaths = zipFileInfo.getEntryPaths();
                 if (importItem.importData) {
                     total += zipFileInfo.getDataSize();
                     //stringBuilder.append(zipFileInfos.get(i).getAlreadyExistingFilesInfoInMainStorage(context));
@@ -84,91 +83,29 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
                 if (zipFileInfo == null) {
                     zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
                 }
-                List<String> entryPaths = zipFileInfo.getEntryPaths();
-                for (String entryPath : entryPaths) {
-                    if (isInterrupted) {
-                        break;
-                    }
-                    final String s = entryPath.toLowerCase();
-                    if (!s.contains("/") && s.endsWith(".apk")) continue;
-                    if (!importItem.importObb && s.toLowerCase().startsWith("android/obb"))
+                boolean legacy = Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION
+                        && PermissionChecker.checkSelfPermission(MyApplication.getApplication(), Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        == PermissionChecker.PERMISSION_GRANTED;
+                for (ZipRestorePath path : zipFileInfo.getEntries()) {
+                    if (isInterrupted) break;
+                    if (path.getKind() == ZipRestorePath.Kind.APK
+                            || (path.getKind() == ZipRestorePath.Kind.DATA && !importItem.importData)
+                            || (path.getKind() == ZipRestorePath.Kind.OBB && !importItem.importObb)) {
                         continue;
-                    if (!importItem.importData && s.toLowerCase().startsWith("android/data"))
-                        continue;
-                    if (Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION
-                            && PermissionChecker.checkSelfPermission(MyApplication.getApplication(), Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                            == PermissionChecker.PERMISSION_GRANTED) {
-                        File exportWritingTarget = new File(StorageUtil.getMainExternalStoragePath() + "/" + s);
-                        if (exportWritingTarget.exists()) {
-                            duplication_infos.add(exportWritingTarget.getAbsolutePath());
-                        }
-                    } else if (Build.VERSION.SDK_INT < Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
-                        DocumentFile targetFile = null;
-                        try {
-                            String fileName = s.substring(s.lastIndexOf("/") + 1);
-                            if (s.toLowerCase().startsWith("android/data/")) {
-                                try {
-                                    targetFile = DocumentFileUtil.findDocumentFile(DocumentFileUtil.getDocumentFileBySegments(DocumentFileUtil.getDataDocumentFile()
-                                            , s.substring("android/data/".length(), s.lastIndexOf("/")), false), fileName);
-                                } catch (Exception e) {
-                                    //
-                                }
-                            }
-                            if (s.toLowerCase().startsWith("android/obb/")) {
-                                try {
-                                    targetFile = DocumentFileUtil.findDocumentFile(DocumentFileUtil.getDocumentFileBySegments(DocumentFileUtil.getObbDocumentFile()
-                                            , s.substring("android/obb/".length(), s.lastIndexOf("/")), false), fileName);
-                                } catch (Exception e) {
-                                    //
-                                }
-                            }
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                        }
-                        if (targetFile != null) {
-                            duplication_infos.add(targetFile.getUri().getPath());
-                        }
-                    } else {
-                        DocumentFile targetFile = null;
-                        try {
-                            final String fileName = s.substring(s.lastIndexOf("/") + 1);
-                            final String packageName = EnvironmentUtil.getResolvedPackageNameOfEntryPath(entryPath);
-                            if (s.toLowerCase().startsWith("android/data/")) {
-                                String relativePath = null;
-                                try {
-                                    relativePath = s.substring(("android/data/" + packageName + "/").length(), s.lastIndexOf("/"));
-                                } catch (Exception e) {
-                                    // e.printStackTrace();
-                                }
-                                try {
-                                    targetFile = DocumentFileUtil.findDocumentFile(DocumentFileUtil.getDocumentFileBySegments(DocumentFileUtil.getDataDocumentFileOf(packageName)
-                                            , relativePath, false), fileName);
-                                } catch (Exception e) {
-                                    // e.printStackTrace();
-                                }
-                            }
-                            if (s.toLowerCase().startsWith("android/obb/")) {
-                                String relativePath = null;
-                                try {
-                                    relativePath = s.substring(("android/obb/" + packageName + "/").length(), s.lastIndexOf("/"));
-                                } catch (Exception e) {
-                                    // e.printStackTrace();
-                                }
-                                try {
-                                    targetFile = DocumentFileUtil.findDocumentFile(DocumentFileUtil.getDocumentFileBySegments(DocumentFileUtil.getObbDocumentFileOf(packageName)
-                                            , relativePath, false), fileName);
-                                } catch (Exception e) {
-                                    // e.printStackTrace();
-                                }
-                            }
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                        }
-                        if (targetFile != null) {
-                            duplication_infos.add(targetFile.getUri().getPath());
-                        }
                     }
-
+                    try {
+                        if (legacy) {
+                            File target = path.resolveLegacyFile(new File(StorageUtil.getMainExternalStoragePath()));
+                            if (target.exists()) duplication_infos.add(target.getPath());
+                        } else {
+                            ZipRestoreDocuments destination = ZipRestoreDocuments.resolve(path, false);
+                            DocumentFile existing = destination == null ? null : destination.findFile();
+                            if (existing != null) duplication_infos.add(existing.getUri().getPath());
+                        }
+                    } catch (Exception e) {
+                        // 查重不创建目录；真正恢复时仍须重新校验条目及目标。
+                        e.printStackTrace();
+                    }
                 }
             } catch (Exception e) {
                 e.printStackTrace();
