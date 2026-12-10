@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.util.Log;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.PermissionChecker;
@@ -12,9 +13,14 @@ import androidx.documentfile.provider.DocumentFile;
 
 import com.github.ghmxr.apkextractor.Constants;
 import com.github.ghmxr.apkextractor.Global;
+import com.github.ghmxr.apkextractor.R;
 import com.github.ghmxr.apkextractor.items.FileItem;
 import com.github.ghmxr.apkextractor.items.ImportItem;
+import com.github.ghmxr.apkextractor.ui.ToastManager;
+import com.github.ghmxr.apkextractor.utils.ApkSetCompatibility;
+import com.github.ghmxr.apkextractor.utils.ApkSetManifest;
 import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
+import com.github.ghmxr.apkextractor.utils.SplitSetInstaller;
 import com.github.ghmxr.apkextractor.utils.OutputUtil;
 import com.github.ghmxr.apkextractor.utils.PackageTransfer;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
@@ -32,7 +38,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
+import java.util.Map;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -60,6 +68,13 @@ public class ImportTask extends Thread {
     private final ImportTaskCallback callback;
     private FileItem restoredApk;
     private int apk_num = 0;
+    private final LinkedHashMap<String, FileItem> restoredApkEntries = new LinkedHashMap<>();
+    private ApkSetManifest setManifest;
+    private boolean manifestSeen;
+    private List<FileItem> restoredSet;
+    private String restoredSetPackage;
+    private List<String> restoredSetDigests;
+    private int restoredApkCount;
     private volatile boolean overwriteConfirmed;
 
     public ImportTask(@NonNull Context context, @NonNull List<ImportItem> importItems, ImportTaskCallback callback) {
@@ -83,6 +98,14 @@ public class ImportTask extends Thread {
             if (importItem.getImportType() != ImportItem.ImportType.ZIP) continue;
             FileItem source = importItem.getFileItem();
             String archivePath = source.getPath();
+            restoredApkEntries.clear();
+            setManifest = null;
+            manifestSeen = false;
+            restoredApk = null;
+            restoredApkCount = 0;
+            restoredSet = null;
+            restoredSetPackage = null;
+            restoredSetDigests = null;
             try {
                 if (source.isFileInstance()) {
                     ZipFile archive = new ZipFile(source.getFile());
@@ -118,6 +141,7 @@ public class ImportTask extends Thread {
                 currentWritePath = archivePath;
                 putErrorLogsAndClear(e);
             }
+            if (setManifest != null && importItem.importApk && !isInterrupted) verifyRestoredSet(archivePath);
         }
         if (isInterrupted) {
             discardIncompleteFile();
@@ -134,8 +158,16 @@ public class ImportTask extends Thread {
 //                context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_IMPORT_ITEMS_LIST));
                     context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_AVAILIBLE_STORAGE));
                     context.sendBroadcast(new Intent(Constants.ACTION_REFILL_IMPORT_LIST));
-                    if (!isInterrupted && importItemArrayList.size() == 1 && restoredApk != null && error_info_list.isEmpty()) {
-                        PackageTransfer.install(context, restoredApk);
+                    if (!isInterrupted && importItemArrayList.size() == 1 && error_info_list.isEmpty()) {
+                        if (restoredSet != null) {
+                            SplitSetInstaller.start(context, restoredSetPackage, restoredSet, restoredSetDigests);
+                        } else if (restoredApkCount == 1 && restoredApk != null) {
+                            PackageTransfer.install(context, restoredApk);
+                        } else if (restoredApkCount > 1) {
+                            // 多个彼此独立的 APK 不默认挑最后一个安装，由用户逐个选择。
+                            ToastManager.showToast(context, context.getString(R.string.split_restore_multiple_apks,
+                                    restoredApkCount), Toast.LENGTH_LONG);
+                        }
                     }
                 }
             });
@@ -144,6 +176,10 @@ public class ImportTask extends Thread {
 
     private void dealWithZipEntry(ImportItem importItem, ZipEntry zipEntry, InputStream input) throws Exception {
         if (zipEntry.isDirectory()) return;
+        if (ApkSetManifest.ENTRY_NAME.equals(zipEntry.getName())) {
+            if (importItem.importApk) readSetManifest(input);
+            return;
+        }
         ZipRestorePath path = ZipRestorePath.parse(zipEntry.getName());
         if (path == null) return;
         switch (path.getKind()) {
@@ -198,6 +234,8 @@ public class ImportTask extends Thread {
         if (!isInterrupted) {
             apkItems.add(new ImportItem(currentWrtingFileItem));
             restoredApk = currentWrtingFileItem;
+            restoredApkEntries.put(fileName, restoredApk);
+            restoredApkCount++;
             currentWrtingFileItem = null;
         }
     }
@@ -260,6 +298,62 @@ public class ImportTask extends Thread {
     private void requireConfirmedOverwrite(boolean exists) throws IOException {
         if (exists && !overwriteConfirmed) {
             throw new IOException("ZIP restore target already exists; overwrite was not confirmed");
+        }
+    }
+
+    private void readSetManifest(InputStream input) {
+        if (manifestSeen) {
+            setManifest = null;
+            error_info_list.add(currentWritePath + ": Duplicate APK set manifest");
+            return;
+        }
+        manifestSeen = true;
+        try {
+            setManifest = ApkSetManifest.read(input);
+        } catch (IOException | RuntimeException e) {
+            setManifest = null;
+            error_info_list.add(currentWritePath + ": "
+                    + (e.getMessage() == null ? "Invalid APK set manifest" : e.getMessage()));
+        }
+    }
+
+    /** 清单中的组件全部恢复且校验通过才允许整包安装；任何缺口都明确拒绝。 */
+    private void verifyRestoredSet(String archivePath) {
+        try {
+            Map<String, ApkSetManifest.Component> components = new LinkedHashMap<>();
+            for (Map.Entry<String, FileItem> restored : restoredApkEntries.entrySet()) {
+                final FileItem item = restored.getValue();
+                components.put(restored.getKey(), new ApkSetManifest.Component() {
+                    @Override public long length() {
+                        // 文档来源不报告长度时返回 0；负数表示长度未知，只核对摘要。
+                        long length = item.length();
+                        return length > 0 ? length : -1;
+                    }
+
+                    @Override public InputStream open() throws IOException {
+                        try {
+                            return item.getInputStream();
+                        } catch (IOException e) {
+                            throw e;
+                        } catch (Exception e) {
+                            throw new IOException("APK component could not be opened", e);
+                        }
+                    }
+                });
+            }
+            ApkSetManifest verified = setManifest;
+            verified.verifyComponents(components);
+            List<FileItem> ordered = new ArrayList<>(verified.entries().size());
+            for (ApkSetManifest.Entry entry : verified.entries()) ordered.add(restoredApkEntries.get(entry.name));
+            ApkSetCompatibility.check(context, verified, ordered);
+            restoredSet = ordered;
+            restoredSetPackage = verified.getPackageName();
+            restoredSetDigests = new ArrayList<>(verified.entries().size());
+            for (ApkSetManifest.Entry entry : verified.entries()) restoredSetDigests.add(entry.sha256);
+        } catch (IOException | RuntimeException e) {
+            restoredSet = null;
+            error_info_list.add(archivePath + ": "
+                    + (e.getMessage() == null ? "APK set verification failed" : e.getMessage()));
         }
     }
 

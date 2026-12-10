@@ -1,5 +1,7 @@
 package com.github.ghmxr.apkextractor.tasks;
 
+import com.github.ghmxr.apkextractor.utils.ApkSetManifest;
+
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -11,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -20,6 +23,7 @@ import java.util.zip.ZipFile;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -28,6 +32,7 @@ public class ZipBackupTest {
     private static final byte[] APK = {1, 2, 3};
     private static final byte[] OLD = {9, 8, 7};
     private static final String NAME = "backup.zip";
+    private static final String BASE_NAME = "base.apk";
 
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
 
@@ -185,6 +190,108 @@ public class ZipBackupTest {
         assertThrows(IOException.class, () -> export(target, directory("com.example"), cancelled));
         assertTrue(target.closed);
         assertFalse(target.committed);
+    }
+
+    @Test public void exportsAnApkSetWithAVersionedManifest() throws Exception {
+        File dir = temporary.newFolder();
+        byte[] split = {4, 5};
+        List<ZipBackup.Source> apks = Arrays.asList(bytes(BASE_NAME, APK), bytes("split_config.arm64_v8a.apk", split));
+        File file = ZipBackup.export(new LocalBackupTarget(dir, NAME), apks,
+                new ZipBackup.SetInfo("com.example", 42, "1.2.3", null), null, null, 0, new Progress());
+        try (ZipFile zip = new ZipFile(file)) {
+            assertEquals(3, zip.size());
+            ApkSetManifest manifest = ApkSetManifest.read(zip.getInputStream(zip.getEntry(ApkSetManifest.ENTRY_NAME)));
+            assertEquals("com.example", manifest.getPackageName());
+            assertEquals(42L, manifest.getVersionCode());
+            assertEquals("1.2.3", manifest.getVersionName());
+            assertNull(manifest.getSignerSha256());
+            assertEquals(BASE_NAME, manifest.getBase().name);
+            assertEquals(sha256(APK), manifest.getBase().sha256);
+            assertEquals(APK.length, manifest.getBase().size);
+            assertEquals(1, manifest.getSplits().size());
+            assertEquals(sha256(split), manifest.getSplits().get(0).sha256);
+            for (ApkSetManifest.Entry entry : manifest.entries()) {
+                assertEquals(entry.size, zip.getEntry(entry.name).getSize());
+            }
+        }
+        assertEquals(1, dir.list().length);
+    }
+
+    @Test public void setExportKeepsDataBesideTheComponents() throws Exception {
+        File dir = temporary.newFolder();
+        List<ZipBackup.Source> apks = Arrays.asList(bytes(BASE_NAME, APK), bytes("split_config.zh.apk", new byte[]{9}));
+        File file = ZipBackup.export(new LocalBackupTarget(dir, NAME), apks,
+                new ZipBackup.SetInfo("com.example", 7, "7.0", digest()),
+                directory("com.example", bytes("save.dat", new byte[]{1})), null, -1, new Progress());
+        try (ZipFile zip = new ZipFile(file)) {
+            assertNotNull(zip.getEntry(ApkSetManifest.ENTRY_NAME));
+            assertNotNull(zip.getEntry(BASE_NAME));
+            assertNotNull(zip.getEntry("split_config.zh.apk"));
+            assertNotNull(zip.getEntry("Android/data/com.example/save.dat"));
+            assertEquals(digest(), ApkSetManifest.read(zip.getInputStream(zip.getEntry(ApkSetManifest.ENTRY_NAME))).getSignerSha256());
+        }
+    }
+
+    @Test public void refusesSplitsWithoutAManifestOrAManifestWithoutSplits() throws IOException {
+        MemoryTarget target = new MemoryTarget();
+        List<ZipBackup.Source> apks = Arrays.asList(bytes(BASE_NAME, APK), bytes("split_config.x86.apk", new byte[]{1}));
+        assertThrows(IOException.class, () -> ZipBackup.export(target, apks, null, null, null, -1, new Progress()));
+        assertThrows(IOException.class, () -> ZipBackup.export(target, Collections.singletonList(apks.get(0)),
+                new ZipBackup.SetInfo("com.example", 1, "1.0", null), null, null, -1, new Progress()));
+        assertThrows(IOException.class, () -> ZipBackup.export(target, Collections.emptyList(), null, null, null, -1, new Progress()));
+        assertFalse(target.committed);
+    }
+
+    @Test public void refusesDuplicateOrUnsafeComponentNames() throws IOException {
+        MemoryTarget target = new MemoryTarget();
+        ZipBackup.SetInfo info = new ZipBackup.SetInfo("com.example", 1, "1.0", null);
+        assertThrows(IOException.class, () -> ZipBackup.export(target,
+                Arrays.asList(bytes(BASE_NAME, APK), bytes(BASE_NAME, APK)), info, null, null, -1, new Progress()));
+        assertThrows(IOException.class, () -> ZipBackup.export(target,
+                Arrays.asList(bytes(BASE_NAME, APK), bytes("../evil.apk", APK)), info, null, null, -1, new Progress()));
+        assertThrows(IOException.class, () -> ZipBackup.export(target,
+                Arrays.asList(bytes(BASE_NAME, APK), bytes("split.apk", new byte[0])), info, null, null, -1, new Progress()));
+        assertFalse(target.committed);
+    }
+
+    @Test public void cancelledSetExportPublishesNothing() throws IOException {
+        File dir = temporary.newFolder();
+        File old = oldBackup(dir);
+        Progress cancelling = new Progress() {
+            @Override public void copied(int bytes) { cancelled = true; }
+        };
+        List<ZipBackup.Source> apks = Arrays.asList(bytes(BASE_NAME, APK), bytes("split_config.arm64_v8a.apk", new byte[]{4}));
+        assertThrows(IOException.class, () -> ZipBackup.export(new LocalBackupTarget(dir, NAME), apks,
+                new ZipBackup.SetInfo("com.example", 1, "1.0", null), null, null, -1, cancelling));
+        assertOnlyOldFile(dir, old);
+    }
+
+    @Test public void sourceReplacedBetweenStoredPassesIsRejected() throws IOException {
+        File dir = temporary.newFolder();
+        File old = oldBackup(dir);
+        ZipBackup.Source flipping = new ZipBackup.Source("save.dat", false, 2) {
+            int opened;
+            @Override InputStream open() {
+                final byte[] content = opened++ == 0 ? new byte[]{1, 2} : new byte[]{3, 4};
+                return new ByteArrayInputStream(content);
+            }
+        };
+        IOException error = assertThrows(IOException.class, () -> ZipBackup.export(new LocalBackupTarget(dir, NAME),
+                bytes(BASE_NAME, APK), directory("com.example", flipping), null, 0, new Progress()));
+        assertTrue(error.getMessage().contains("save.dat"));
+        assertOnlyOldFile(dir, old);
+    }
+
+    private static String sha256(byte[] content) throws Exception {
+        StringBuilder hex = new StringBuilder();
+        for (byte value : MessageDigest.getInstance("SHA-256").digest(content)) hex.append(String.format("%02x", value));
+        return hex.toString();
+    }
+
+    private static String digest() {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 64; i++) text.append('e');
+        return text.toString();
     }
 
     private static <T> T export(ZipBackup.Target<T> target, ZipBackup.Source data, Progress progress) throws IOException {

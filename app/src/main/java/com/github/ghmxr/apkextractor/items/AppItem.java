@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.text.TextUtils;
@@ -20,6 +21,9 @@ import com.github.ghmxr.apkextractor.utils.FileUtil;
 import com.github.ghmxr.apkextractor.utils.PinyinUtil;
 
 import java.io.File;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * 单个应用项的所有信息
@@ -81,7 +85,12 @@ public class AppItem implements DisplayItem<AppItem>, Parcelable {
         this.info = info;
         this.fileItem = FileItem.createFileItemInstance(new File(info.applicationInfo.sourceDir));
         this.title = packageManager.getApplicationLabel(info.applicationInfo).toString();
-        this.size = FileUtil.getFileOrFolderSize(new File(info.applicationInfo.sourceDir));
+        long apkSize = FileUtil.getFileOrFolderSize(new File(info.applicationInfo.sourceDir));
+        for (String split : splitSourceDirs(info.applicationInfo)) {
+            File file = new File(split);
+            if (file.isFile()) apkSize += file.length();
+        }
+        this.size = apkSize;
         this.drawable = packageManager.getApplicationIcon(info.applicationInfo);
         String install_source = context.getResources().getString(R.string.word_unknown);
         try {
@@ -205,6 +214,19 @@ public class AppItem implements DisplayItem<AppItem>, Parcelable {
      */
     public String getSourcePath() {
         return String.valueOf(info.applicationInfo.sourceDir);
+    }
+
+    /**
+     * 已安装的拆分包路径（Android 5.0 起）；没有拆分包时为空。
+     */
+    public @NonNull List<String> getSplitSourceDirs() {
+        return Collections.unmodifiableList(Arrays.asList(splitSourceDirs(info.applicationInfo)));
+    }
+
+    private static String[] splitSourceDirs(ApplicationInfo applicationInfo) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return new String[0];
+        String[] splits = applicationInfo.splitSourceDirs;
+        return splits == null ? new String[0] : splits;
     }
 
     /**

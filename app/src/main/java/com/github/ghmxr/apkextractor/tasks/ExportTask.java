@@ -17,6 +17,7 @@ import com.github.ghmxr.apkextractor.Global;
 import com.github.ghmxr.apkextractor.items.AppItem;
 import com.github.ghmxr.apkextractor.items.FileItem;
 import com.github.ghmxr.apkextractor.items.ImportItem;
+import com.github.ghmxr.apkextractor.utils.ApkSignatures;
 import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
 import com.github.ghmxr.apkextractor.utils.OutputUtil;
@@ -132,10 +133,17 @@ public class ExportTask extends Thread {
 
     private FileItem exportItem(AppItem item, int order) throws Exception {
         checkActive();
-        ZipBackup.Source apk = ZipBackup.fileSource(new File(item.getSourcePath()).getCanonicalFile());
+        List<ZipBackup.Source> apks = new ArrayList<>();
+        apks.add(ZipBackup.fileSource(new File(item.getSourcePath()).getCanonicalFile()));
+        for (String split : item.getSplitSourceDirs()) apks.add(ZipBackup.fileSource(new File(split).getCanonicalFile()));
+        // 拆分应用必须整体导出：base、已安装拆分包和清单写入同一个归档。
+        ZipBackup.SetInfo setInfo = apks.size() > 1 ? new ZipBackup.SetInfo(item.getPackageName(), item.getVersionCode(),
+                item.getVersionName() == null ? "" : item.getVersionName(),
+                ApkSignatures.sha256OfInstalled(context, item.getPackageName())) : null;
         ZipBackup.Source data = item.exportData ? requireExtraSource(context, item, true) : null;
         ZipBackup.Source obb = item.exportObb ? requireExtraSource(context, item, false) : null;
-        String extension = item.exportData || item.exportObb ? SPUtil.getCompressingExtensionName(context) : "apk";
+        boolean archive = setInfo != null || data != null || obb != null;
+        String extension = archive ? SPUtil.getCompressingExtensionName(context) : "apk";
         String name = OutputUtil.getWriteFileNameForAppItem(context, item, extension, order);
         String outputPath = SPUtil.getDisplayingExportPath(context) + "/" + name;
         Global.runOnUiThread(() -> {
@@ -178,12 +186,12 @@ public class ExportTask extends Thread {
             if (Build.VERSION.SDK_INT < 21) throw new IOException("Document tree export is unavailable");
             DocumentFile directory = OutputUtil.getExportPathDocumentFile(context);
             DocumentFile file = ZipBackup.export(new BackupDocuments.Target(context.getContentResolver(), directory, name,
-                    data != null || obb != null), apk, data, obb, level, updates);
+                    archive), apks, setInfo, data, obb, level, updates);
             return FileItem.createFileItemInstance(file);
         }
         File directory = new File(SPUtil.getInternalSavePath(context));
         if (!directory.isAbsolute()) throw new IOException("Invalid backup destination directory");
-        File file = ZipBackup.export(new LocalBackupTarget(directory, name), apk, data, obb, level, updates);
+        File file = ZipBackup.export(new LocalBackupTarget(directory, name), apks, setInfo, data, obb, level, updates);
         return FileItem.createFileItemInstance(file);
     }
 

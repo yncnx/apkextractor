@@ -71,6 +71,12 @@
             android:exported="false"
             android:theme="@style/CommonTheme" />
 
+        <activity
+            android:name=".activities.SplitInstallActivity"
+            android:exported="false"
+            android:theme="@style/SplitInstallTheme"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <provider
             android:authorities="${applicationId}.FileProvider"
             android:name=".utils.ReadOnlyPackageProvider"

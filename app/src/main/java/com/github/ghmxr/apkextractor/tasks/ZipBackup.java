@@ -1,5 +1,7 @@
 package com.github.ghmxr.apkextractor.tasks;
 
+import com.github.ghmxr.apkextractor.utils.ApkSetManifest;
+
 import java.io.BufferedOutputStream;
 import java.io.Closeable;
 import java.io.File;
@@ -11,7 +13,10 @@ import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -41,15 +46,34 @@ final class ZipBackup {
         }
     }
 
+    /** 写入 APK 集合清单所需的应用信息。 */
+    static final class SetInfo {
+        final String packageName;
+        final long versionCode;
+        final String versionName;
+        final String signerSha256;
+
+        SetInfo(String packageName, long versionCode, String versionName, String signerSha256) {
+            this.packageName = packageName;
+            this.versionCode = versionCode;
+            this.versionName = versionName;
+            this.signerSha256 = signerSha256;
+        }
+    }
+
     interface Target<T> extends Closeable {
         OutputStream open() throws IOException;
+
         InputStream reopen() throws IOException;
+
         T commit(Progress progress) throws IOException;
     }
 
     interface Progress {
         void checkActive() throws IOException;
+
         void entry(String name);
+
         void copied(int bytes);
     }
 
@@ -114,15 +138,22 @@ final class ZipBackup {
         };
     }
 
+    /** 单个 APK（可选 Data/OBB）的导出；行为与集合导出之外的历史格式一致。 */
     static <T> T export(Target<T> target, Source apk, Source data, Source obb, int level, Progress progress) throws IOException {
+        return export(target, Collections.singletonList(apk), null, data, obb, level, progress);
+    }
+
+    /**
+     * 导出备份。apks 只有一个元素时保持原有格式；带 SetInfo 时写出 base、拆分包和版本化清单。
+     */
+    static <T> T export(Target<T> target, List<Source> apks, SetInfo info, Source data, Source obb,
+                        int level, Progress progress) throws IOException {
         try (Target<T> staged = target) {
             progress.checkActive();
-            if (apk == null || apk.directory || apk.size == 0 || (data != null && !data.directory) || (obb != null && !obb.directory)) {
-                throw new IOException("Invalid APK or Data/OBB backup source");
-            }
+            checkSources(apks, info, data, obb);
             MessageDigest digest = sha256();
             byte[] buffer = new byte[BUFFER_SIZE];
-            boolean archive = data != null || obb != null;
+            boolean archive = data != null || obb != null || info != null;
             // ZIP 收尾失败也必须关闭实际输出，供暂存清理使用。
             try (OutputStream raw = staged.open()) {
                 if (raw == null) throw new IOException("Cannot open the temporary backup for writing");
@@ -133,13 +164,27 @@ final class ZipBackup {
                     try (ZipOutputStream zip = new ZipOutputStream(hashing)) {
                         zip.setComment("Packaged by com.github.ghmxr.apkextractor \nhttps://github.com/ghmxr/apkextractor");
                         if (level >= 0 && level <= 9) zip.setLevel(level);
-                        writeTree(apk, "", zip, level == 0, progress, buffer, 0);
+                        List<ApkSetManifest.Entry> entries = new ArrayList<>(apks.size());
+                        for (Source apk : apks) {
+                            MessageDigest entryDigest = sha256();
+                            long size = writeEntry(apk, apk.name, zip, level == 0, progress, buffer, entryDigest);
+                            entries.add(new ApkSetManifest.Entry(apk.name, hex(entryDigest.digest()), size));
+                        }
+                        if (info != null) {
+                            ApkSetManifest manifest = new ApkSetManifest(info.packageName, info.versionCode,
+                                    info.versionName, info.signerSha256, entries.get(0),
+                                    entries.subList(1, entries.size()));
+                            zip.putNextEntry(new ZipEntry(ApkSetManifest.ENTRY_NAME));
+                            zip.write(manifest.toText().getBytes("UTF-8"));
+                            zip.closeEntry();
+                        }
                         if (data != null) writeTree(data, "Android/data/", zip, level == 0, progress, buffer, 0);
                         if (obb != null) writeTree(obb, "Android/obb/", zip, level == 0, progress, buffer, 0);
                     }
                 } else {
+                    Source apk = apks.get(0);
                     progress.entry(apk.name);
-                    copy(apk, hashing, null, buffer, progress);
+                    copy(apk, hashing, null, null, buffer, progress);
                     hashing.flush();
                 }
             }
@@ -153,6 +198,23 @@ final class ZipBackup {
             if (!MessageDigest.isEqual(written, digest.digest())) throw new IOException("Temporary backup SHA-256 mismatch");
             progress.checkActive();
             return staged.commit(progress);
+        }
+    }
+
+    private static void checkSources(List<Source> apks, SetInfo info, Source data, Source obb) throws IOException {
+        if (apks == null || apks.isEmpty()) throw new IOException("Invalid APK backup source");
+        Set<String> names = new HashSet<>();
+        for (Source apk : apks) {
+            if (apk == null || apk.directory || apk.size == 0) throw new IOException("Invalid APK backup source");
+            if (!isEntryName(apk.name) || apk.name.startsWith(PENDING_PREFIX) || !names.add(apk.name)) {
+                throw new IOException("Invalid or duplicate APK entry name: " + apk.name);
+            }
+        }
+        if ((info == null) != (apks.size() == 1)) {
+            throw new IOException("An APK set needs a base APK, at least one split and a set manifest");
+        }
+        if ((data != null && !data.directory) || (obb != null && !obb.directory)) {
+            throw new IOException("Invalid Data/OBB backup source");
         }
     }
 
@@ -178,26 +240,41 @@ final class ZipBackup {
             for (Source child : children) writeTree(child, path + "/", zip, stored, progress, buffer, depth + 1);
             return;
         }
+        writeEntry(source, path, zip, stored, progress, buffer, null);
+    }
+
+    /** 写入一个文件条目并返回写入的字节数；digest 不为空时同步计算摘要。 */
+    private static long writeEntry(Source source, String path, ZipOutputStream zip, boolean stored,
+                                   Progress progress, byte[] buffer, MessageDigest digest) throws IOException {
         progress.entry(path);
         try {
             ZipEntry entry = new ZipEntry(path);
+            CRC32 declared = null;
+            long declaredSize = -1;
             if (stored) {
-                CRC32 crc = new CRC32();
-                long size = copy(source, null, crc, buffer, progress);
+                declared = new CRC32();
+                declaredSize = copy(source, null, declared, null, buffer, progress);
                 entry.setMethod(ZipOutputStream.STORED);
-                entry.setSize(size);
-                entry.setCompressedSize(size);
-                entry.setCrc(crc.getValue());
+                entry.setSize(declaredSize);
+                entry.setCompressedSize(declaredSize);
+                entry.setCrc(declared.getValue());
             }
             zip.putNextEntry(entry);
-            copy(source, zip, null, buffer, progress);
+            CRC32 written = stored ? new CRC32() : null;
+            long size = copy(source, zip, written, digest, buffer, progress);
             zip.closeEntry();
+            // 不压缩条目分两遍读取；两遍之间源被替换会让条目头与正文不一致。
+            if (stored && (size != declaredSize || written.getValue() != declared.getValue())) {
+                throw new IOException("Backup source changed while writing");
+            }
+            return size;
         } catch (IOException | RuntimeException e) {
             throw entryFailure(path, e);
         }
     }
 
-    private static long copy(Source source, OutputStream output, CRC32 crc, byte[] buffer, Progress progress) throws IOException {
+    private static long copy(Source source, OutputStream output, CRC32 crc, MessageDigest digest,
+                             byte[] buffer, Progress progress) throws IOException {
         long size = 0;
         try (InputStream input = source.open()) {
             if (input == null) throw new IOException("Backup source could not be opened");
@@ -205,6 +282,7 @@ final class ZipBackup {
             while ((length = read(input, buffer, progress)) != -1) {
                 if (source.size >= 0 && length > source.size - size) throw new IOException("Backup source size changed");
                 if (crc != null) crc.update(buffer, 0, length);
+                if (digest != null) digest.update(buffer, 0, length);
                 if (output != null) {
                     output.write(buffer, 0, length);
                     progress.copied(length);
@@ -242,6 +320,12 @@ final class ZipBackup {
 
     private static IOException entryFailure(String path, Exception cause) {
         return new IOException(path + ": " + (cause.getMessage() == null ? "Backup I/O failed" : cause.getMessage()), cause);
+    }
+
+    private static String hex(byte[] digest) {
+        StringBuilder text = new StringBuilder(digest.length * 2);
+        for (byte value : digest) text.append(String.format("%02x", value));
+        return text.toString();
     }
 
     private static MessageDigest sha256() throws IOException {

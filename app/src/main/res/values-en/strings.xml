@@ -429,4 +429,20 @@
     <string name="install_open_failed">Cannot open the system installer. Saved files are unchanged.</string>
     <string name="install_legacy_local_only">This Android version can only install local APKs. Save the APK to shared storage before opening it.</string>
     <string name="dialog_import_check_incomplete">The duplicate check could not finish for %1$d item(s). If you continue, existing files with the same name will be replaced; a failed replacement keeps the original file. Continue?</string>
+    <string name="split_install_preparing">Preparing the installation…</string>
+    <string name="split_install_success">Installed</string>
+    <string name="split_install_failed">Installation failed: %1$s</string>
+    <string name="split_install_invalid">Invalid installation request</string>
+    <string name="split_install_unsupported">This Android version cannot install split APKs</string>
+    <string name="split_install_unknown_sources">Installation is not allowed without the unknown app sources permission</string>
+    <string name="split_install_unknown_sources_message">Installing split APKs requires permission to install unknown apps. Enable it on the next screen, then return.</string>
+    <string name="split_install_reason_failed">unknown error</string>
+    <string name="split_install_reason_blocked">blocked by the system</string>
+    <string name="split_install_reason_aborted">cancelled</string>
+    <string name="split_install_reason_conflict">conflicts with an installed app</string>
+    <string name="split_install_reason_incompatible">incompatible with this device</string>
+    <string name="split_install_reason_invalid">invalid package</string>
+    <string name="split_install_reason_storage">not enough storage</string>
+    <string name="split_restore_multiple_apks">%1$d independent APKs were restored and none was installed automatically. Open each one on the import page to install it.</string>
+    <string name="split_install_reason_modified">the package changed before it was submitted</string>
 </resources>

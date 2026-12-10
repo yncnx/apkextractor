@@ -432,4 +432,20 @@
     <string name="install_open_failed">无法打开系统安装器。已保存的文件不受影响。</string>
     <string name="install_legacy_local_only">此 Android 版本只能安装本地 APK。请先将 APK 保存到共享存储，再打开安装。</string>
     <string name="dialog_import_check_incomplete">未能完成重复文件检查（%1$d 项）。继续后，已存在的同名文件会被替换；替换失败时保留原文件。是否继续？</string>
+    <string name="split_install_preparing">正在准备安装…</string>
+    <string name="split_install_success">安装成功</string>
+    <string name="split_install_failed">安装失败：%1$s</string>
+    <string name="split_install_invalid">安装参数无效</string>
+    <string name="split_install_unsupported">此 Android 版本不支持拆分 APK 安装</string>
+    <string name="split_install_unknown_sources">未获得“安装未知应用”权限，无法安装</string>
+    <string name="split_install_unknown_sources_message">安装拆分 APK 需要允许本应用安装未知应用。请在接下来的设置页中开启后返回。</string>
+    <string name="split_install_reason_failed">未知错误</string>
+    <string name="split_install_reason_blocked">被系统阻止</string>
+    <string name="split_install_reason_aborted">已取消</string>
+    <string name="split_install_reason_conflict">与已安装的应用冲突</string>
+    <string name="split_install_reason_incompatible">设备不兼容</string>
+    <string name="split_install_reason_invalid">安装包无效</string>
+    <string name="split_install_reason_storage">存储空间不足</string>
+    <string name="split_restore_multiple_apks">已恢复 %1$d 个独立 APK，未自动安装。请在导入页逐个打开并安装。</string>
+    <string name="split_install_reason_modified">安装包在提交前被修改</string>
 </resources>

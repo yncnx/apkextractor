@@ -255,6 +255,10 @@ public class Global {
         if (items.size() == 0) return;
         boolean ifNeedExport = SPUtil.getGlobalSharedPreferences(activity)
                 .getInt(Constants.PREFERENCE_SHAREMODE, Constants.PREFERENCE_SHAREMODE_DEFAULT) == Constants.SHARE_MODE_AFTER_EXTRACT;
+        for (AppItem item : items) {
+            // 拆分应用不能只分享 base，先导出完整集合。
+            if (!item.getSplitSourceDirs().isEmpty()) ifNeedExport = true;
+        }
         if (ifNeedExport) {
             new DataObbDialog(activity, items, selected -> exportCertainAppItemsToSetPathAndShare(activity, selected, true, null)).show();
         } else {
