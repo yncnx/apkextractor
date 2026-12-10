@@ -264,27 +264,10 @@ public class AppFragment extends Fragment implements View.OnClickListener, Refre
                 }*/
                 if (adapter == null) return;
                 final ArrayList<AppItem> arrayList = new ArrayList<>(adapter.getSelectedItems());
-                Global.checkAndExportCertainAppItemsToSetPathWithoutShare(getActivity(), arrayList, true, new Global.ExportTaskFinishedListener() {
-                    @Override
-                    public void onFinished(@NonNull String error_message) {
-                        if (getActivity() == null) return;
-                        if (!error_message.trim().equals("")) {
-                            new AlertDialog.Builder(getActivity())
-                                    .setTitle(getResources().getString(R.string.exception_title))
-                                    .setMessage(getResources().getString(R.string.exception_message) + error_message)
-                                    .setPositiveButton(getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
-                                        @Override
-                                        public void onClick(DialogInterface dialog, int which) {
-                                        }
-                                    })
-                                    .show();
-                        } else {
-                            ToastManager.showToast(getActivity(), getResources().getString(R.string.toast_export_complete) + " "
-                                    + SPUtil.getDisplayingExportPath(getActivity()), Toast.LENGTH_SHORT);
-                        }
-                        closeMultiSelectMode();
-                        refreshAvailableStorage();
-                    }
+                Global.checkAndExportCertainAppItemsToSetPathWithoutShare(getActivity(), arrayList, true, () -> {
+                    if (getActivity() == null) return;
+                    closeMultiSelectMode();
+                    refreshAvailableStorage();
                 });
             }
             break;

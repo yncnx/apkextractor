@@ -64,27 +64,41 @@ public class DataObbDialog extends AlertDialog implements View.OnClickListener {
     @Override
     public void show() {
         super.show();
-        getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(null);
+        getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         new GetDataObbTask(list, new GetDataObbTask.DataObbSizeGetCallback() {
             @SuppressLint("SetTextI18n")
             @Override
             public void onDataObbSizeGet(List<AppItem> containsData, List<AppItem> containsObb, Map<AppItem, GetDataObbTask.DataObbSizeInfo> map, GetDataObbTask.DataObbSizeInfo dataObbSizeInfo) {
+                if (!isShowing()) return;
+                list_data_controllable.clear();
+                list_obb_controllable.clear();
                 list_data_controllable.addAll(containsData);
                 list_obb_controllable.addAll(containsObb);
-                if (dataObbSizeInfo.data == 0 && dataObbSizeInfo.obb == 0) {
+                if (containsData.isEmpty() && containsObb.isEmpty()) {
                     cancel();
                     if (callback != null) callback.onDialogDataObbConfirmed(list);
                     return;
                 }
                 view.findViewById(R.id.dialog_data_obb_wait_area).setVisibility(View.GONE);
                 view.findViewById(R.id.dialog_data_obb_show_area).setVisibility(View.VISIBLE);
-                cb_data.setEnabled(dataObbSizeInfo.data > 0);
-                cb_obb.setEnabled(dataObbSizeInfo.obb > 0);
-                cb_data.setText("Data(" + Formatter.formatFileSize(getContext(), dataObbSizeInfo.data) + ")");
-                cb_obb.setText("Obb(" + Formatter.formatFileSize(getContext(), dataObbSizeInfo.obb) + ")");
+                cb_data.setEnabled(!containsData.isEmpty());
+                cb_obb.setEnabled(!containsObb.isEmpty());
+                cb_data.setText("Data (" + backupSizeLabel(dataObbSizeInfo.data) + ")");
+                cb_obb.setText("OBB (" + backupSizeLabel(dataObbSizeInfo.obb) + ")");
+                if (dataObbSizeInfo.data == GetDataObbTask.DataObbSizeInfo.UNKNOWN
+                        || dataObbSizeInfo.obb == GetDataObbTask.DataObbSizeInfo.UNKNOWN) {
+                    TextView message = view.findViewById(R.id.data_obb_att);
+                    message.setText(getContext().getString(R.string.export_unverified_selection));
+                }
                 getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(DataObbDialog.this);
+                getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
             }
         }).start();
+    }
+
+    private String backupSizeLabel(long size) {
+        if (size == GetDataObbTask.DataObbSizeInfo.ABSENT) return getContext().getString(R.string.export_source_absent);
+        return size < 0 ? getContext().getString(R.string.export_size_unknown) : Formatter.formatFileSize(getContext(), size);
     }
 
     @Override

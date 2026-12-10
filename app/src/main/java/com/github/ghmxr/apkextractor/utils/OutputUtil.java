@@ -17,36 +17,6 @@ import java.util.Calendar;
 public class OutputUtil {
 
     /**
-     * 为AppItem获取一个内置存储绝对写入路径
-     *
-     * @param extension "apk"或者"zip"
-     */
-    public static @NonNull
-    String getAbsoluteWritePath(@NonNull Context context, @NonNull AppItem item, @NonNull String extension, int sequence_number) {
-        SharedPreferences settings = SPUtil.getGlobalSharedPreferences(context);
-        return settings.getString(Constants.PREFERENCE_SAVE_PATH, Constants.PREFERENCE_SAVE_PATH_DEFAULT)
-                + "/" + getWriteFileNameForAppItem(context, item, extension, sequence_number);
-    }
-
-    public static @Nullable
-    DocumentFile getWritingDocumentFileForAppItem(@NonNull Context context, @NonNull AppItem appItem, @NonNull String extension, int sequence_number) throws Exception {
-        String writingFileName = getWriteFileNameForAppItem(context, appItem, extension, sequence_number);
-        DocumentFile parent = getExportPathDocumentFile(context);
-        DocumentFile documentFile = DocumentFileUtil.findDocumentFile(parent, writingFileName);
-        if (documentFile != null && documentFile.exists()) documentFile.delete();
-        return parent.createFile("apk".equalsIgnoreCase(extension) ? "application/vnd.android.package-archive" : "application/x-zip-compressed", writingFileName);
-    }
-
-    /*public static @Nullable DocumentFile getWritingDocumentFileForFileName(@NonNull Context context,@NonNull String fileName) throws Exception{
-        DocumentFile parent=getExportPathDocumentFile(context);
-        DocumentFile documentFile=parent.findFile(fileName);
-        if(documentFile!=null&&documentFile.exists())documentFile.delete();
-        return parent.createFile(EnvironmentUtil.getFileExtensionName(fileName).equalsIgnoreCase("apk")?
-                "application/vnd.android.package-archive":"application/x-zip-compressed",
-                fileName);
-    }*/
-
-    /**
      * 创建一个按照命名规则命名的写入documentFile的输出流
      *
      * @param documentFile 要写入的documentFile

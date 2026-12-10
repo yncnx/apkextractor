@@ -44,7 +44,6 @@ import com.github.ghmxr.apkextractor.ui.SignatureView;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
 import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
-import com.github.ghmxr.apkextractor.utils.OutputUtil;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.snackbar.Snackbar;
@@ -254,6 +253,11 @@ public class AppDetailActivity extends BaseActivity implements View.OnClickListe
         getDataObbSizeAndFillView();
     }
 
+    private String backupSizeLabel(long size) {
+        if (size == GetDataObbTask.DataObbSizeInfo.ABSENT) return getString(R.string.export_source_absent);
+        return size < 0 ? getString(R.string.export_size_unknown) : Formatter.formatFileSize(this, size);
+    }
+
     private void getDataObbSizeAndFillView() {
         findViewById(R.id.app_detail_export_progress_bar).setVisibility(View.VISIBLE);
         findViewById(R.id.app_detail_export_checkboxes).setVisibility(View.GONE);
@@ -261,10 +265,10 @@ public class AppDetailActivity extends BaseActivity implements View.OnClickListe
             @Override
             public void onDataObbSizeGet(List<AppItem> containsData, List<AppItem> containsObb, Map<AppItem, GetDataObbTask.DataObbSizeInfo> map, GetDataObbTask.DataObbSizeInfo dataObbSizeInfo) {
                 findViewById(R.id.app_detail_export_progress_bar).setVisibility(View.GONE);
-                cb_data.setText("Data:" + Formatter.formatFileSize(AppDetailActivity.this, dataObbSizeInfo.data));
-                cb_obb.setText("Obb:" + Formatter.formatFileSize(AppDetailActivity.this, dataObbSizeInfo.obb));
-                cb_data.setEnabled(dataObbSizeInfo.data > 0);
-                cb_obb.setEnabled(dataObbSizeInfo.obb > 0);
+                cb_data.setText("Data: " + backupSizeLabel(dataObbSizeInfo.data));
+                cb_obb.setText("OBB: " + backupSizeLabel(dataObbSizeInfo.obb));
+                cb_data.setEnabled(dataObbSizeInfo.data != GetDataObbTask.DataObbSizeInfo.ABSENT);
+                cb_obb.setEnabled(dataObbSizeInfo.obb != GetDataObbTask.DataObbSizeInfo.ABSENT);
                 findViewById(R.id.app_detail_export_checkboxes).setVisibility(View.VISIBLE);
                 if (Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
                     if (!DocumentFileUtil.canRWDataDocumentFileOf(appItem.getPackageName())) {
@@ -308,34 +312,11 @@ public class AppDetailActivity extends BaseActivity implements View.OnClickListe
             }
             break;
             case R.id.app_detail_export_area: {
-                /*if (Build.VERSION.SDK_INT >= 23 && PermissionChecker.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PermissionChecker.PERMISSION_GRANTED) {
-                    requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 0);
-                    Global.showRequestingWritePermissionSnackBar(this);
-                    return;
-                }*/
-                final List<AppItem> single_list = getSingleItemArrayList(true);
-                final AppItem item = single_list.get(0);
-                Global.checkAndExportCertainAppItemsToSetPathWithoutShare(this, single_list, false, new Global.ExportTaskFinishedListener() {
-                    @Override
-                    public void onFinished(@NonNull String error_message) {
-                        if (!error_message.trim().equals("")) {
-                            new AlertDialog.Builder(AppDetailActivity.this)
-                                    .setTitle(getResources().getString(R.string.exception_title))
-                                    .setMessage(getResources().getString(R.string.exception_message) + error_message)
-                                    .setPositiveButton(getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
-                                        @Override
-                                        public void onClick(DialogInterface dialog, int which) {
-                                        }
-                                    })
-                                    .show();
-                            return;
-                        }
-                        ToastManager.showToast(AppDetailActivity.this, getResources().getString(R.string.toast_export_complete) + " "
-                                + SPUtil.getDisplayingExportPath(AppDetailActivity.this) + "/"
-                                + OutputUtil.getWriteFileNameForAppItem(AppDetailActivity.this, single_list.get(0), (item.exportData || item.exportObb) ?
-                                SPUtil.getCompressingExtensionName(AppDetailActivity.this) : "apk", 1), Toast.LENGTH_SHORT);
-                    }
-                });
+                if (findViewById(R.id.app_detail_export_progress_bar).getVisibility() == View.VISIBLE) {
+                    ToastManager.showToast(this, getString(R.string.dialog_wait), Toast.LENGTH_SHORT);
+                    break;
+                }
+                Global.checkAndExportCertainAppItemsToSetPathWithoutShare(this, getSingleItemArrayList(true), false, null);
             }
             break;
             case R.id.app_detail_share_area: {

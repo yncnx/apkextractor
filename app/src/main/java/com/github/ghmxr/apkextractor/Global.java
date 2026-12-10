@@ -16,7 +16,6 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
-import androidx.documentfile.provider.DocumentFile;
 
 import com.github.ghmxr.apkextractor.items.AppItem;
 import com.github.ghmxr.apkextractor.items.FileItem;
@@ -30,9 +29,7 @@ import com.github.ghmxr.apkextractor.ui.ImportingDataObbDialog;
 import com.github.ghmxr.apkextractor.ui.ImportingDialog;
 import com.github.ghmxr.apkextractor.ui.ShareSelectionDialog;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
-import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
-import com.github.ghmxr.apkextractor.utils.OutputUtil;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.google.android.material.snackbar.Snackbar;
 
@@ -121,111 +118,67 @@ public class Global {
     }
 
     public interface ExportTaskFinishedListener {
-        void onFinished(@NonNull String error_message);
+        void onFinished();
     }
 
-    /**
-     * 选择data,obb项，确认重复文件，导出list集合中的应用，并向activity显示一个dialog，传入接口来监听完成回调（在主线程）
-     *
-     * @param list           AppItem的副本，当check_data_obb值为true时无需初始，false时须提前设置好data,obb值
-     * @param check_data_obb 传入true 则会执行一次data,obb检查（list中没有设置data,obb值）
-     */
-    public static void checkAndExportCertainAppItemsToSetPathWithoutShare(@NonNull final Activity activity, @NonNull final List<AppItem> list, boolean check_data_obb, @Nullable final ExportTaskFinishedListener listener) {
-        if (list.size() == 0) return;
-        if (check_data_obb) {
-            DataObbDialog dialog = new DataObbDialog(activity, list, new DataObbDialog.DialogDataObbConfirmedCallback() {
-                @Override
-                public void onDialogDataObbConfirmed(@NonNull final List<AppItem> export_list) {
-                    String dulplicated_info = getDuplicatedFileInfo(activity, export_list);
-                    if (!dulplicated_info.trim().equals("")) {
-                        new AlertDialog.Builder(activity)
-                                .setTitle(activity.getResources().getString(R.string.dialog_duplicate_title))
-                                .setMessage(activity.getResources().getString(R.string.dialog_duplicate_msg) + dulplicated_info)
-                                .setPositiveButton(activity.getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface dialog, int which) {
-                                        exportCertainAppItemsToSetPathAndShare(activity, export_list, false, listener);
-                                    }
-                                })
-                                .setNegativeButton(activity.getResources().getString(R.string.dialog_button_cancel), new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface dialog, int which) {
-                                    }
-                                })
-                                .show();
-                        return;
-                    }
-                    exportCertainAppItemsToSetPathAndShare(activity, export_list, false, listener);
-                }
-            });
-            dialog.show();
+    /** 检查可选的 Data/OBB，再开始导出。已有同名备份始终保留。 */
+    public static void checkAndExportCertainAppItemsToSetPathWithoutShare(@NonNull final Activity activity,
+            @NonNull final List<AppItem> list, boolean checkDataObb, @Nullable final ExportTaskFinishedListener listener) {
+        if (list.isEmpty()) return;
+        if (checkDataObb) {
+            new DataObbDialog(activity, list, items -> exportCertainAppItemsToSetPathAndShare(activity, items, false, listener)).show();
         } else {
-            String dulplicated_info = getDuplicatedFileInfo(activity, list);
-            if (!dulplicated_info.trim().equals("")) {
-                new AlertDialog.Builder(activity)
-                        .setTitle(activity.getResources().getString(R.string.dialog_duplicate_title))
-                        .setMessage(activity.getResources().getString(R.string.dialog_duplicate_msg) + dulplicated_info)
-                        .setPositiveButton(activity.getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                exportCertainAppItemsToSetPathAndShare(activity, list, false, listener);
-                            }
-                        })
-                        .setNegativeButton(activity.getResources().getString(R.string.dialog_button_cancel), new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                            }
-                        })
-                        .show();
-                return;
-            }
             exportCertainAppItemsToSetPathAndShare(activity, list, false, listener);
         }
-
     }
 
-    /**
-     * 导出list集合中的应用，并向activity显示一个dialog，传入接口来监听完成回调（在主线程）
-     *
-     * @param if_share 完成后是否执行分享操作
-     */
-    private static void exportCertainAppItemsToSetPathAndShare(@NonNull final Activity activity, @NonNull List<AppItem> export_list, final boolean if_share, @Nullable final ExportTaskFinishedListener listener) {
+    private static void exportCertainAppItemsToSetPathAndShare(@NonNull final Activity activity,
+            @NonNull List<AppItem> items, boolean share, @Nullable final ExportTaskFinishedListener listener) {
         final ExportingDialog dialog = new ExportingDialog(activity);
-        final ExportTask task = new ExportTask(activity, export_list, null);
-        dialog.setButton(AlertDialog.BUTTON_NEGATIVE, activity.getResources().getString(R.string.dialog_export_stop), new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                task.setInterrupted();
-                dialog.cancel();
-            }
+        final ExportTask task = new ExportTask(activity, items, null);
+        dialog.setButton(AlertDialog.BUTTON_NEGATIVE, activity.getString(R.string.dialog_export_stop), (d, which) -> {
+            task.setInterrupted();
+            d.cancel();
         });
-        dialog.show();
         task.setExportProgressListener(new ExportTask.ExportProgressListener() {
-            @Override
-            public void onExportAppItemStarted(int order, AppItem item, int total, String write_path) {
-                dialog.setProgressOfApp(order, total, item, write_path);
+            @Override public void onExportAppItemStarted(int order, AppItem item, int total, String path) {
+                dialog.setProgressOfApp(order, total, item, path);
             }
 
-            @Override
-            public void onExportProgressUpdated(long current, long total, String write_path) {
+            @Override public void onExportProgressUpdated(long current, long total, String path) {
                 dialog.setProgress(current, total);
-                dialog.setProgressOfCurrentZipFile(write_path);
+                dialog.setProgressOfCurrentZipFile(path);
             }
 
-            @Override
-            public void onExportSpeedUpdated(long speed) {
+            @Override public void onExportSpeedUpdated(long speed) {
                 dialog.setSpeed(speed);
             }
 
-            @Override
-            public void onExportTaskFinished(List<FileItem> fileItems, String error_message) {
+            @Override public void onExportTaskFinished(List<FileItem> files, String errors, boolean cancelled) {
                 dialog.cancel();
-                if (listener != null) listener.onFinished(error_message);
-                if (if_share) {
-                    new ShareSelectionDialog(activity, fileItems).show();
+                if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
+                if (cancelled) {
+                    ToastManager.showToast(activity, activity.getString(files.isEmpty()
+                            ? R.string.export_cancelled : R.string.export_cancelled_kept), Toast.LENGTH_SHORT);
+                    return;
                 }
+                if (files.isEmpty() || files.size() != items.size() || !errors.isEmpty()) {
+                    String summary = activity.getString(files.isEmpty() ? R.string.export_failed : R.string.export_partial);
+                    new AlertDialog.Builder(activity).setTitle(R.string.exception_title)
+                            .setMessage(errors.isEmpty() ? summary : summary + "\n\n" + errors)
+                            .setPositiveButton(R.string.dialog_button_confirm, null).show();
+                } else {
+                    FileItem file = files.get(0);
+                    String path = files.size() > 1 ? SPUtil.getDisplayingExportPath(activity)
+                            : file.isDocumentFile() ? SPUtil.getDisplayingExportPath(activity) + "/" + file.getName()
+                            : file.getPath();
+                    ToastManager.showToast(activity, activity.getString(R.string.toast_export_complete) + " " + path, Toast.LENGTH_SHORT);
+                    if (share) new ShareSelectionDialog(activity, files).show();
+                }
+                if (listener != null) listener.onFinished();
             }
         });
+        dialog.show();
         task.start();
     }
 
@@ -292,38 +245,6 @@ public class Global {
         }
     }
 
-    private static String getDuplicatedFileInfo(@NonNull Context context, @NonNull List<AppItem> items) {
-        if (items.size() == 0) return "";
-        StringBuilder builder = new StringBuilder();
-        boolean external = SPUtil.getIsSaved2ExternalStorage(context);
-        if (external) {
-            for (int i = 0; i < items.size(); i++) {
-                final AppItem item = items.get(i);
-                try {
-                    DocumentFile searchFile = DocumentFileUtil.findDocumentFile(OutputUtil.getExportPathDocumentFile(context), OutputUtil.getWriteFileNameForAppItem(context, item, (item.exportData || item.exportObb) ?
-                            SPUtil.getCompressingExtensionName(context) : "apk", i));
-                    if (searchFile != null) {
-                        builder.append(DocumentFileUtil.getDisplayPathForDocumentFile(context, searchFile));
-                        builder.append("\n\n");
-                    }
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-            }
-        } else {
-            for (int i = 0; i < items.size(); i++) {
-                final AppItem item = items.get(i);
-                File file = new File(OutputUtil.getAbsoluteWritePath(context, item, (item.exportData || item.exportObb) ? SPUtil.getCompressingExtensionName(context) : "apk", i + 1));
-                if (file.exists()) {
-                    builder.append(file.getAbsolutePath());
-                    builder.append("\n\n");
-                }
-            }
-        }
-
-        return builder.toString();
-    }
-
     /**
      * 分享指定item应用
      *
@@ -334,50 +255,7 @@ public class Global {
         boolean ifNeedExport = SPUtil.getGlobalSharedPreferences(activity)
                 .getInt(Constants.PREFERENCE_SHAREMODE, Constants.PREFERENCE_SHAREMODE_DEFAULT) == Constants.SHARE_MODE_AFTER_EXTRACT;
         if (ifNeedExport) {
-            DataObbDialog dialog = new DataObbDialog(activity, items, new DataObbDialog.DialogDataObbConfirmedCallback() {
-                @Override
-                public void onDialogDataObbConfirmed(@NonNull final List<AppItem> export_list) {
-                    String dulplicated_info = getDuplicatedFileInfo(activity, export_list);
-                    final ExportTaskFinishedListener exportTaskFinishedListener = new ExportTaskFinishedListener() {
-                        @Override
-                        public void onFinished(@NonNull String error_message) {
-                            if (!error_message.trim().equals("")) {
-                                new AlertDialog.Builder(activity)
-                                        .setTitle(activity.getResources().getString(R.string.exception_title))
-                                        .setMessage(activity.getResources().getString(R.string.exception_message) + error_message)
-                                        .setPositiveButton(activity.getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
-                                            @Override
-                                            public void onClick(DialogInterface dialog, int which) {
-                                            }
-                                        })
-                                        .show();
-                                return;
-                            }
-                            ToastManager.showToast(activity, activity.getResources().getString(R.string.toast_export_complete) + SPUtil.getDisplayingExportPath(activity), Toast.LENGTH_SHORT);
-                        }
-                    };
-                    if (!dulplicated_info.trim().equals("")) {
-                        new AlertDialog.Builder(activity)
-                                .setTitle(activity.getResources().getString(R.string.dialog_duplicate_title))
-                                .setMessage(activity.getResources().getString(R.string.dialog_duplicate_msg) + dulplicated_info)
-                                .setPositiveButton(activity.getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface dialog, int which) {
-                                        exportCertainAppItemsToSetPathAndShare(activity, export_list, true, exportTaskFinishedListener);
-                                    }
-                                })
-                                .setNegativeButton(activity.getResources().getString(R.string.dialog_button_cancel), new DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(DialogInterface dialog, int which) {
-                                    }
-                                })
-                                .show();
-                        return;
-                    }
-                    exportCertainAppItemsToSetPathAndShare(activity, export_list, true, exportTaskFinishedListener);
-                }
-            });
-            dialog.show();
+            new DataObbDialog(activity, items, selected -> exportCertainAppItemsToSetPathAndShare(activity, selected, true, null)).show();
         } else {
             ArrayList<FileItem> arrayList = new ArrayList<>();
             for (AppItem item : items) {

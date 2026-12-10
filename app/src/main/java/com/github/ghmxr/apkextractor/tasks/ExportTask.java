@@ -1,10 +1,11 @@
 package com.github.ghmxr.apkextractor.tasks;
 
 import android.Manifest;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
-import android.util.Log;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -18,25 +19,16 @@ import com.github.ghmxr.apkextractor.items.FileItem;
 import com.github.ghmxr.apkextractor.items.ImportItem;
 import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
-import com.github.ghmxr.apkextractor.utils.FileUtil;
 import com.github.ghmxr.apkextractor.utils.OutputUtil;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.github.ghmxr.apkextractor.utils.StorageUtil;
 
-import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 public class ExportTask extends Thread {
 
@@ -49,17 +41,10 @@ public class ExportTask extends Thread {
     private final boolean isExternal;
     private volatile boolean isInterrupted = false;
     private long progress = 0, total = 0;
-    private long progress_check_zip = 0;
-    private long zipTime = 0;
-    private long zipWriteLength_second = 0;
-
-    private FileItem currentWritingFile = null;
-    private String currentWritingPath = null;
+    private long progressReported, speedBytes, speedTime;
 
     private final ArrayList<FileItem> write_paths = new ArrayList<>();
     private final StringBuilder error_message = new StringBuilder();
-
-    Map<AppItem, GetDataObbTask.DataObbSizeInfo> dataObbSizeMap;
 
     /**
      * 导出任务构造方法
@@ -70,7 +55,7 @@ public class ExportTask extends Thread {
     public ExportTask(@NonNull Context context, @NonNull List<AppItem> list, @Nullable ExportProgressListener callback) {
         super();
         this.context = context;
-        this.list = list;
+        this.list = new ArrayList<>(list);
         this.listener = callback;
         isExternal = SPUtil.getIsSaved2ExternalStorage(context);
     }
@@ -81,232 +66,26 @@ public class ExportTask extends Thread {
 
     @Override
     public void run() {
-        try {
-            //初始化File导出路径
-            if (!isExternal) {
-                File export_path = new File(SPUtil.getInternalSavePath(context));
-                if (!export_path.exists()) {
-                    export_path.mkdirs();
-                }
+        for (AppItem item : list) {
+            total += item.getSize();
+            GetDataObbTask.DataObbSizeInfo estimated = GetDataObbTask.cachedSize(item.getPackageName());
+            if (estimated != null) {
+                if (item.exportData) total += Math.max(0, estimated.data);
+                if (item.exportObb) total += Math.max(0, estimated.obb);
             }
-        } catch (Exception e) {
-            e.printStackTrace();
-            if (listener != null)
-                listener.onExportTaskFinished(new ArrayList<FileItem>(), e.toString());
-            return;
         }
-        final CountDownLatch countDownLatch = new CountDownLatch(1);
-        new GetDataObbTask(list, new GetDataObbTask.DataObbSizeGetCallback() {
-            @Override
-            public void onDataObbSizeGet(List<AppItem> containsData, List<AppItem> containsObb, Map<AppItem, GetDataObbTask.DataObbSizeInfo> map, GetDataObbTask.DataObbSizeInfo dataObbSizeInfo) {
-                dataObbSizeMap = map;
-                countDownLatch.countDown();
-            }
-        }).start();
-        try {
-            countDownLatch.await();
-        } catch (Exception e) {
-            e.printStackTrace();
-            if (isInterrupted) return;
-        }
-        total = getTotalLength();
-        long progress_check_apk = 0;
-        long bytesPerSecond = 0;
-        long startTime = System.currentTimeMillis();
-
-        for (int i = 0; i < list.size(); i++) {
-            if (isInterrupted) break;
+        for (int i = 0; i < list.size() && !isInterrupted; i++) {
+            AppItem item = list.get(i);
             try {
-                final AppItem item = list.get(i);
-                final int order_this_loop = i + 1;
-
-                if (!item.exportData && !item.exportObb) {
-
-                    OutputStream outputStream;
-                    if (isExternal) {
-                        this.currentWritingPath = SPUtil.getDisplayingExportPath(context) + "/" + OutputUtil.getWriteFileNameForAppItem(context, item, "apk", i + 1);
-                        DocumentFile documentFile = OutputUtil.getWritingDocumentFileForAppItem(context, item, "apk", i + 1);
-                        this.currentWritingFile = FileItem.createFileItemInstance(documentFile);
-                        outputStream = OutputUtil.getOutputStreamForDocumentFile(context, documentFile);
-                    } else {
-                        String writePath = OutputUtil.getAbsoluteWritePath(context, item, "apk", i + 1);
-                        this.currentWritingPath = writePath;
-                        this.currentWritingFile = FileItem.createFileItemInstance(writePath);
-                        outputStream = new FileOutputStream(writePath);
-                    }
-
-                    Global.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (listener != null)
-                                listener.onExportAppItemStarted(order_this_loop, item, list.size(), String.valueOf(currentWritingPath));
-                        }
-                    });
-
-                    InputStream in = new FileInputStream(String.valueOf(item.getSourcePath())); //读入原文件
-
-                    BufferedOutputStream out = new BufferedOutputStream(outputStream);
-
-                    int byteread;
-                    byte[] buffer = new byte[1024 * 10];
-                    while ((byteread = in.read(buffer)) != -1 && !this.isInterrupted) {
-                        out.write(buffer, 0, byteread);
-                        progress += byteread;
-                        bytesPerSecond += byteread;
-                        long endTime = System.currentTimeMillis();
-                        if ((endTime - startTime) > 1000) {
-                            startTime = endTime;
-                            final long speed = bytesPerSecond;
-                            bytesPerSecond = 0;
-                            /*Long speed=Long.valueOf(bytesPerSecond);
-				            	 bytesPerSecond=0;
-				            	 Message msg_speed = new Message();
-				            	 msg_speed.what=BaseActivity.MESSAGE_COPYFILE_REFRESH_SPEED;
-				            	 msg_speed.obj=speed;
-				            	 BaseActivity.sendMessage(msg_speed);*/
-                            Global.runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (listener != null) listener.onExportSpeedUpdated(speed);
-                                }
-                            });
-
-                        }
-
-                        if ((progress - progress_check_apk) > 100 * 1024) {   //每写100K发送一次更新进度的Message
-                            progress_check_apk = progress;
-                            /*Message msg_progress=new Message();
-                            Long progressinfo[]  = new Long[]{Long.valueOf(progress),Long.valueOf(total)};
-                            msg_progress.what=BaseActivity.MESSAGE_COPYFILE_REFRESH_PROGRESS;
-                            msg_progress.obj=progressinfo;
-                            BaseActivity.sendMessage(msg_progress);*/
-                            Global.runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (listener != null)
-                                        listener.onExportProgressUpdated(progress, total, String.valueOf(currentWritingPath));
-                                }
-                            });
-                        }
-                    }
-                    out.flush();
-                    in.close();
-                    out.close();
-                } else {
-                    OutputStream outputStream;
-                    if (isExternal) {
-                        DocumentFile documentFile = OutputUtil.getWritingDocumentFileForAppItem(context, item, SPUtil.getCompressingExtensionName(context), i + 1);
-                        this.currentWritingFile = FileItem.createFileItemInstance(documentFile);
-                        this.currentWritingPath = SPUtil.getDisplayingExportPath(context) + "/" + documentFile.getName();
-                        outputStream = OutputUtil.getOutputStreamForDocumentFile(context, documentFile);
-                    } else {
-                        String writePath = OutputUtil.getAbsoluteWritePath(context, item, SPUtil.getCompressingExtensionName(context), i + 1);
-                        this.currentWritingFile = FileItem.createFileItemInstance(writePath);
-                        this.currentWritingPath = writePath;
-                        outputStream = new FileOutputStream(writePath);
-                    }
-                    Global.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (listener != null)
-                                listener.onExportAppItemStarted(order_this_loop, item, list.size(), currentWritingFile.getPath());
-                        }
-                    });
-
-                    ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(outputStream));
-                    zos.setComment("Packaged by com.github.ghmxr.apkextractor \nhttps://github.com/ghmxr/apkextractor");
-                    int zip_level = SPUtil.getGlobalSharedPreferences(context).getInt(Constants.PREFERENCE_ZIP_COMPRESS_LEVEL, Constants.PREFERENCE_ZIP_COMPRESS_LEVEL_DEFAULT);
-
-                    if (zip_level >= 0 && zip_level <= 9) zos.setLevel(zip_level);
-
-                    writeZip(item.getFileItem(), "", zos, zip_level);
-
-                    if (Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION && PermissionChecker.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PermissionChecker.PERMISSION_GRANTED) {
-                        if (item.exportData) {
-                            writeZip(FileItem.createFileItemInstance(new File(StorageUtil.getMainExternalStoragePath() + "/android/data/" + item.getPackageName())), "Android/data/", zos, zip_level);
-                        }
-                        if (item.exportObb) {
-                            writeZip(FileItem.createFileItemInstance(new File(StorageUtil.getMainExternalStoragePath() + "/android/obb/" + item.getPackageName())), "Android/obb/", zos, zip_level);
-                        }
-                    } else if (Build.VERSION.SDK_INT < Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
-                        if (item.exportData) {
-                            FileItem dataFileItem = null;
-                            try {
-                                dataFileItem = FileItem.createFileItemInstance(DocumentFileUtil.getDocumentFileBySegments(DocumentFileUtil.getDataDocumentFile(), item.getPackageName(), false));
-                            } catch (Exception e) {
-                                Log.i(getClass().getSimpleName(), String.valueOf(e));
-                            }
-                            if (dataFileItem != null) {
-                                writeZip(dataFileItem, "Android/data/", zos, zip_level);
-                            }
-                        }
-                        if (item.exportObb) {
-                            FileItem obbFileItem = null;
-                            try {
-                                obbFileItem = FileItem.createFileItemInstance(DocumentFileUtil.getDocumentFileBySegments(DocumentFileUtil.getObbDocumentFile(), item.getPackageName(), false));
-                            } catch (Exception e) {
-                                Log.i(getClass().getSimpleName(), String.valueOf(e));
-                            }
-                            if (obbFileItem != null) {
-                                writeZip(obbFileItem, "Android/obb/", zos, zip_level);
-                            }
-                        }
-                    } else {
-                        if (item.exportData) {
-                            FileItem dataFileItem = null;
-                            try {
-                                dataFileItem = FileItem.createFileItemInstance(DocumentFileUtil.getDataDocumentFileOf(item.getPackageName()));
-                            } catch (Exception e) {
-                                Log.i(getClass().getSimpleName(), String.valueOf(e));
-                            }
-                            if (dataFileItem != null) {
-                                writeZip(dataFileItem, "Android/data/", zos, zip_level);
-                            }
-                        }
-                        if (item.exportObb) {
-                            FileItem obbFileItem = null;
-                            try {
-                                obbFileItem = FileItem.createFileItemInstance(DocumentFileUtil.getObbDocumentFileOf(item.getPackageName()));
-                            } catch (Exception e) {
-                                Log.i(getClass().getSimpleName(), String.valueOf(e));
-                            }
-                            if (obbFileItem != null) {
-                                writeZip(obbFileItem, "Android/obb/", zos, zip_level);
-                            }
-                        }
-                    }
-
-                    zos.flush();
-                    zos.close();
-                }
-                write_paths.add(currentWritingFile);
-                if (!isInterrupted) currentWritingFile = null;
-
-
+                write_paths.add(exportItem(item, i + 1));
             } catch (Exception e) {
-                e.printStackTrace();
-                this.error_message.append(currentWritingPath);
-                this.error_message.append(":");
-                this.error_message.append(e.toString());
-                this.error_message.append("\n\n");
-                try {
-                    currentWritingFile.delete();//在写入中如果有异常就尝试删除这个文件，有可能是破损的
-                } catch (Exception ee) {
-                }
-            }
-
-        }
-
-        if (isInterrupted) {
-            try {
-                currentWritingFile.delete();//没有写入完成的文件为破损文件，尝试删除
-            } catch (Exception e) {
+                if (isInterrupted) break;
+                if (error_message.length() != 0) error_message.append("\n\n");
+                error_message.append(item.getPackageName()).append(": ").append(e);
+                GetDataObbTask.removeDataObbSizeCache(item.getPackageName());
             }
         }
-
-        if (progress > total) {//data,obb大小发生变化
-            GetDataObbTask.clearDataObbSizeCache();
-        }
+        if (progress > total) GetDataObbTask.clearDataObbSizeCache();
 
         //更新导出文件到媒体库
         EnvironmentUtil.requestUpdatingMediaDatabase(context);
@@ -332,8 +111,8 @@ public class ExportTask extends Thread {
         Global.runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (listener != null && !isInterrupted)
-                    listener.onExportTaskFinished(write_paths, error_message.toString());
+                if (listener != null)
+                    listener.onExportTaskFinished(write_paths, error_message.toString(), isInterrupted);
 //                context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_IMPORT_ITEMS_LIST));
                 context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_AVAILIBLE_STORAGE));
                 context.sendBroadcast(new Intent(Constants.ACTION_REFILL_IMPORT_LIST));
@@ -344,25 +123,6 @@ public class ExportTask extends Thread {
 
 
     /**
-     * 获取本次导出的总计长度
-     *
-     * @return 总长度，字节
-     */
-    private long getTotalLength() {
-        long total = 0;
-        for (final AppItem item : list) {
-            total += item.getSize();
-            if (dataObbSizeMap == null) continue;
-            GetDataObbTask.DataObbSizeInfo dataObbSizeInfo = dataObbSizeMap.get(item);
-            if (dataObbSizeInfo != null) {
-                if (item.exportData) total += dataObbSizeInfo.data;
-                if (item.exportObb) total += dataObbSizeInfo.obb;
-            }
-        }
-        return total;
-    }
-
-    /**
      * 将本Runnable停止，删除当前正在导出而未完成的文件，使线程返回
      */
     public void setInterrupted() {
@@ -370,106 +130,121 @@ public class ExportTask extends Thread {
         interrupt();
     }
 
-    private void writeZip(final FileItem fileItem, String parent, ZipOutputStream zos, final int zip_level) {
-        if (fileItem == null || parent == null || zos == null) return;
-        if (isInterrupted) return;
-        if (!fileItem.exists()) return;
-        if (fileItem.isDirectory()) {
-            parent += fileItem.getName() + File.separator;
-            List<FileItem> fileItemList = fileItem.listFileItems();
-            if (fileItemList.size() > 0) {
-                for (FileItem f : fileItemList) {
-                    writeZip(f, parent, zos, zip_level);
+    private FileItem exportItem(AppItem item, int order) throws Exception {
+        checkActive();
+        ZipBackup.Source apk = ZipBackup.fileSource(new File(item.getSourcePath()).getCanonicalFile());
+        ZipBackup.Source data = item.exportData ? requireExtraSource(context, item, true) : null;
+        ZipBackup.Source obb = item.exportObb ? requireExtraSource(context, item, false) : null;
+        String extension = item.exportData || item.exportObb ? SPUtil.getCompressingExtensionName(context) : "apk";
+        String name = OutputUtil.getWriteFileNameForAppItem(context, item, extension, order);
+        String outputPath = SPUtil.getDisplayingExportPath(context) + "/" + name;
+        Global.runOnUiThread(() -> {
+            if (listener != null && !isInterrupted) listener.onExportAppItemStarted(order, item, list.size(), outputPath);
+        });
+        int level = SPUtil.getGlobalSharedPreferences(context).getInt(Constants.PREFERENCE_ZIP_COMPRESS_LEVEL,
+                Constants.PREFERENCE_ZIP_COMPRESS_LEVEL_DEFAULT);
+        ZipBackup.Progress updates = new ZipBackup.Progress() {
+            private String path = outputPath;
+
+            @Override public void checkActive() throws IOException {
+                ExportTask.this.checkActive();
+            }
+
+            @Override public void entry(String entryName) {
+                path = entryName;
+                publishProgress(path);
+            }
+
+            @Override public void copied(int bytes) {
+                progress += bytes;
+                speedBytes += bytes;
+                long now = SystemClock.elapsedRealtime();
+                if (now - speedTime >= 1000) {
+                    long speed = speedBytes;
+                    speedTime = now;
+                    speedBytes = 0;
+                    Global.runOnUiThread(() -> {
+                        if (listener != null && !isInterrupted) listener.onExportSpeedUpdated(speed);
+                    });
                 }
-            } else {
-                try {
-                    zos.putNextEntry(new ZipEntry(parent));
-                } catch (IOException e) {
-                    e.printStackTrace();
+                if (progress - progressReported >= 100 * 1024) {
+                    progressReported = progress;
+                    publishProgress(path);
                 }
             }
-        } else if (fileItem.isFile()) {
-            try {
-                InputStream in = fileItem.getInputStream();
-                ZipEntry zipentry = new ZipEntry(parent + fileItem.getName());
-
-                if (zip_level == Constants.ZIP_LEVEL_STORED) {
-                    zipentry.setMethod(ZipOutputStream.STORED);
-                    zipentry.setCompressedSize(fileItem.length());
-                    zipentry.setSize(fileItem.length());
-                    zipentry.setCrc(FileUtil.getCRC32FromInputStream(fileItem.getInputStream()).getValue());
-                }
-
-                zos.putNextEntry(zipentry);
-                byte[] buffer = new byte[1024];
-                int length;
-
-                    /*Message msg_currentfile = new Message();
-                    msg_currentfile.what=BaseActivity.MESSAGE_COPYFILE_CURRENTFILE;
-                    String currentPath=file.getAbsolutePath();
-                    if(currentPath.length()>90) currentPath="..."+currentPath.substring(currentPath.length()-90,currentPath.length());
-                    msg_currentfile.obj=context.getResources().getString(R.string.copytask_zip_current)+currentPath;
-                    BaseActivity.sendMessage(msg_currentfile);*/
-                final String display_path;
-                if (fileItem.isDocumentFile()) {
-                    display_path = DocumentFileUtil.getDisplayPathForDataObbDocumentFile(fileItem.getDocumentFile());
-                } else {
-                    display_path = fileItem.getPath();
-                }
-                Global.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (listener != null) {
-                            listener.onExportProgressUpdated(progress, total, display_path);
-                        }
-
-                    }
-                });
-
-                while ((length = in.read(buffer)) != -1 && !isInterrupted) {
-                    zos.write(buffer, 0, length);
-                    this.progress += length;
-                    this.zipWriteLength_second += length;
-                    long endTime = System.currentTimeMillis();
-                    if (endTime - this.zipTime > 1000) {
-                        this.zipTime = endTime;
-                            /*Message msg_speed=new Message();
-                            msg_speed.what=BaseActivity.MESSAGE_COPYFILE_REFRESH_SPEED;
-                            msg_speed.obj=this.zipWriteLength_second;
-                            BaseActivity.sendMessage(msg_speed);*/
-                        final long zip_speed = zipWriteLength_second;
-                        Global.runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (listener != null) listener.onExportSpeedUpdated(zip_speed);
-                            }
-                        });
-                        this.zipWriteLength_second = 0;
-                    }
-                    if (this.progress - progress_check_zip > 100 * 1024) {
-                        progress_check_zip = this.progress;
-                            /*Message msg=new Message();
-                            msg.what=Main.MESSAGE_COPYFILE_REFRESH_PROGRESS;
-                            msg.obj=new Long[]{this.progress,this.total};
-                            BaseActivity.sendMessage(msg);*/
-                        Global.runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (listener != null)
-                                    listener.onExportProgressUpdated(progress, total, display_path);
-                            }
-                        });
-                    }
-
-                }
-                zos.flush();
-                in.close();
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
+        };
+        checkActive();
+        if (isExternal) {
+            if (Build.VERSION.SDK_INT < 21) throw new IOException("Document tree export is unavailable");
+            DocumentFile directory = OutputUtil.getExportPathDocumentFile(context);
+            DocumentFile file = ZipBackup.export(new BackupDocuments.Target(context.getContentResolver(), directory, name,
+                    data != null || obb != null), apk, data, obb, level, updates);
+            return FileItem.createFileItemInstance(file);
         }
+        File directory = new File(SPUtil.getInternalSavePath(context));
+        if (!directory.isAbsolute()) throw new IOException("Invalid backup destination directory");
+        File file = ZipBackup.export(new LocalBackupTarget(directory, name), apk, data, obb, level, updates);
+        return FileItem.createFileItemInstance(file);
     }
 
+    private void publishProgress(String path) {
+        long copied = progress;
+        Global.runOnUiThread(() -> {
+            if (listener != null && !isInterrupted) listener.onExportProgressUpdated(copied, total, path);
+        });
+    }
+
+    private void checkActive() throws IOException {
+        if (isInterrupted) throw new InterruptedIOException("Backup cancelled");
+    }
+
+    private static ZipBackup.Source requireExtraSource(Context context, AppItem item, boolean data) throws IOException {
+        String label = (data ? "Data/" : "OBB/") + item.getPackageName();
+        ZipBackup.Source source;
+        try {
+            source = findExtraSource(context, item.getPackageName(), data);
+        } catch (IOException | RuntimeException e) {
+            throw new IOException(label + ": " + (e.getMessage() == null ? "Cannot read selected backup folder" : e.getMessage()), e);
+        }
+        if (source == null) throw new IOException(label + ": Selected backup folder no longer exists");
+        return source;
+    }
+
+    // null 仅表示已确认不存在，不表示缺权限或查询失败。
+    static ZipBackup.Source findExtraSource(Context context, String packageName, boolean data) throws IOException {
+        if (Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION
+                && PermissionChecker.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == PermissionChecker.PERMISSION_GRANTED) {
+            File root = new File(StorageUtil.getMainExternalStoragePath());
+            if (!root.isAbsolute() || !root.isDirectory()) throw new IOException("Backup storage is unavailable");
+            File android = ZipBackup.findLocalDirectory(root.getCanonicalFile(), "Android");
+            if (android == null) android = ZipBackup.findLocalDirectory(root.getCanonicalFile(), "android");
+            if (android == null) return null;
+            File category = ZipBackup.findLocalDirectory(android, data ? "data" : "obb");
+            if (category == null) return null;
+            File folder = ZipBackup.findLocalDirectory(category, packageName);
+            return folder == null ? null : ZipBackup.fileSource(folder);
+        }
+        if (Build.VERSION.SDK_INT < 21) throw new IOException("Backup directory permission is unavailable");
+        try {
+            ContentResolver resolver = context.getContentResolver();
+            if (Build.VERSION.SDK_INT < Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
+                DocumentFile root = data ? DocumentFileUtil.getDataDocumentFile() : DocumentFileUtil.getObbDocumentFile();
+                if (root == null || !root.canRead() || !root.isDirectory()) throw new IOException("Backup tree is not readable");
+                return BackupDocuments.findDirectory(resolver, root.getUri(), packageName);
+            }
+            DocumentFile folder = data ? DocumentFileUtil.getDataDocumentFileOf(packageName)
+                    : DocumentFileUtil.getObbDocumentFileOf(packageName);
+            if (folder == null || !folder.canRead() || !folder.isDirectory()) throw new IOException("Backup folder is not readable");
+            ZipBackup.Source source = BackupDocuments.source(resolver, folder.getUri());
+            if (!source.directory || !packageName.equals(source.name)) throw new IOException("Unexpected backup folder identity");
+            return source;
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("Cannot access backup folder", e);
+        }
+    }
 
     public interface ExportProgressListener {
         void onExportAppItemStarted(int order, AppItem item, int total, String write_path);
@@ -479,6 +254,6 @@ public class ExportTask extends Thread {
         void onExportSpeedUpdated(long speed);
 
         //void onAppItemFinished(int order,AppItem item,int total);
-        void onExportTaskFinished(List<FileItem> write_paths, String error_message);
+        void onExportTaskFinished(List<FileItem> write_paths, String error_message, boolean cancelled);
     }
 }

@@ -169,6 +169,13 @@
     <string name="dialog_import_delete_message">Confirm to delete the files selected ?</string>
 
     <string name="toast_export_complete">The app(s) are exported to </string>
+    <string name="export_cancelled">Export cancelled. No new backup was saved.</string>
+    <string name="export_cancelled_kept">Export cancelled. Completed files were kept.</string>
+    <string name="export_failed">Export failed. No new backup was saved.</string>
+    <string name="export_partial">Some apps could not be backed up. Completed backups were kept; failed ones were not published.</string>
+    <string name="export_source_absent">Not present</string>
+    <string name="export_size_unknown">Not verified</string>
+    <string name="export_unverified_selection">Some Data/OBB folders could not be checked. Selected folders will be checked again, and the backup will fail if they cannot be read. Unselected folders are not included.</string>
     <string name="toast_import_complete">Importing completed, if there is any apk packages, try to install them manually</string>
     <string name="toast_import_create_folder_attention">Please confirm the path \'Android/%s/%s\'，try to create this folder if not exists, then click \'use this folder\' </string>
 

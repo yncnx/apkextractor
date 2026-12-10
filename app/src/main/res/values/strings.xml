@@ -188,6 +188,13 @@
     <string name="dialog_import_delete_message">确定要删除选中的文件吗？</string>
 
     <string name="toast_export_complete">应用已导出至</string>
+    <string name="export_cancelled">导出已取消，未生成新备份。</string>
+    <string name="export_cancelled_kept">导出已取消，已完成的文件保留。</string>
+    <string name="export_failed">导出失败，未生成新备份。</string>
+    <string name="export_partial">部分应用导出失败。已完成的备份已保留，失败项未提交。</string>
+    <string name="export_source_absent">不存在</string>
+    <string name="export_size_unknown">未能确认</string>
+    <string name="export_unverified_selection">部分 Data/OBB 目录无法检查。若勾选这些目录，导出时会重新验证；仍无法读取则对应备份失败。未勾选的目录不纳入备份。</string>
     <string name="toast_import_complete">导入完成,如有APK包可尝试手动安装</string>
     <string name="toast_import_create_folder_attention">请确认路径“Android/%s/%s”，如果不存在可创建选中后点击“使用此文件夹”</string>
 
