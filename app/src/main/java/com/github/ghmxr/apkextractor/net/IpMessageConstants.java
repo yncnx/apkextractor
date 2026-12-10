@@ -6,6 +6,7 @@ public class IpMessageConstants {
      * 协议版本号
      */
     public static final int VERSION = 1;
+    public static final int MAX_DATAGRAM_BYTES = 16 * 1024;
 
     /**
      * 请求在线设备

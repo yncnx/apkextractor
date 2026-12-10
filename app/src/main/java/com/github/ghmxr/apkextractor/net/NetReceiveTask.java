@@ -2,10 +2,19 @@ package com.github.ghmxr.apkextractor.net;
 
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructStatVfs;
 import android.text.format.Formatter;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.RequiresApi;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.github.ghmxr.apkextractor.Constants;
@@ -24,6 +33,7 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,6 +51,7 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
     private final NetReceiveTaskCallback callback;
 
     private NetTcpFileReceiveTask netTcpFileReceiveTask;
+    private volatile boolean stopped;
 
     private String broadcastAddress = "255.255.255.255";
 
@@ -78,67 +89,56 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
         sendOnlineBroadcastUdp();
     }
 
-    public void sendRefuseReceivingFilesUdp() {
-        IpMessage ipMessage = new IpMessage();
-        ipMessage.setCommand(IpMessageConstants.MSG_RECEIVE_FILE_REFUSE);
-        try {
-            new UdpThread.UdpSendTask(ipMessage.toProtocolString(), InetAddress.getByName(this.senderIp), port, null).start();
-            postLogInfoToCallback(context.getResources().getString(R.string.receive_log_send_refuse_broadcast) + this.senderIp + ","
-                    + context.getResources().getString(R.string.receive_log_port) + port);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+    public synchronized void sendRefuseReceivingFilesUdp() {
+        if (stopped || senderIp == null || netTcpFileReceiveTask != null) return;
+        sendControl(IpMessageConstants.MSG_RECEIVE_FILE_REFUSE, senderIp, port);
         senderIp = null;
+        receiveFileItems.clear();
     }
 
-    public void sendStopReceivingFilesCommand() {
-        IpMessage ipMessage = new IpMessage();
-        ipMessage.setCommand(IpMessageConstants.MSG_FILE_TRANSFERRING_INTERRUPT);
-        try {
-            new UdpThread.UdpSendTask(ipMessage.toProtocolString(), InetAddress.getByName(this.senderIp), port, null).start();
-            postLogInfoToCallback(context.getResources().getString(R.string.receive_log_send_stop_broadcast) + this.senderIp + ","
-                    + context.getResources().getString(R.string.receive_log_port) + port);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        try {
-            if (netTcpFileReceiveTask != null) {
-                netTcpFileReceiveTask.setInterrupted();
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        senderIp = null;
-    }
-
-    public void sendOfflineBroadcastUdp(UdpThread.UdpSendTask.UdpSendTaskCallback callback) {
-        IpMessage ipMessage = new IpMessage();
-        ipMessage.setCommand(IpMessageConstants.MSG_OFFLINE);
-        try {
-            new UdpThread.UdpSendTask(ipMessage.toProtocolString(), InetAddress.getByName(broadcastAddress), SPUtil.getPortNumber(context), callback).start();
-            postLogInfoToCallback(context.getResources().getString(R.string.receive_log_send_offline_broadcast) + broadcastAddress);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    public void startReceiveTask() {
+    public synchronized void sendStopReceivingFilesCommand() {
+        String peer = senderIp;
         if (netTcpFileReceiveTask != null) netTcpFileReceiveTask.setInterrupted();
+        senderIp = null;
+        receiveFileItems.clear();
+        if (!stopped && peer != null) sendControl(IpMessageConstants.MSG_FILE_TRANSFERRING_INTERRUPT, peer, port);
+    }
+
+    private void sendControl(int command, String peer, int peerPort) {
+        IpMessage message = new IpMessage();
+        message.setCommand(command);
+        try {
+            new UdpThread.UdpSendTask(message.toProtocolString(), InetAddress.getByName(peer), peerPort, null).start();
+        } catch (UnknownHostException e) {
+            Log.w("NetReceiveTask", "Cannot send LAN control message");
+        }
+    }
+
+    public synchronized void startReceiveTask() {
+        if (stopped || senderIp == null || receiveFileItems.isEmpty() || netTcpFileReceiveTask != null) return;
         netTcpFileReceiveTask = new NetTcpFileReceiveTask(senderIp, receiveFileItems);
         netTcpFileReceiveTask.start();
     }
 
-    public void stopTask() {
-        sendOfflineBroadcastUdp(new UdpThread.UdpSendTask.UdpSendTaskCallback() {
-            @Override
-            public void onUdpSentCompleted(IpMessage ipMessage) {
-                udpThread.stopUdp();
-            }
-        });
+    public synchronized void stopTask() {
+        // 本机资源不依赖通知对端成功才释放。
+        stopped = true;
+        senderIp = null;
+        receiveFileItems.clear();
+        if (netTcpFileReceiveTask != null) netTcpFileReceiveTask.setInterrupted();
+        udpThread.stopUdp();
+    }
+
+    private synchronized void clearSender(NetTcpFileReceiveTask task) {
+        if (netTcpFileReceiveTask != task) return;
+        netTcpFileReceiveTask = null;
+        senderIp = null;
+        receiveFileItems.clear();
     }
 
     @Override
-    public void onIpMessageReceived(@NonNull final String senderIp, final int port, @NonNull final IpMessage ipMessage) {
+    public synchronized void onIpMessageReceived(@NonNull final String senderIp, final int port, @NonNull final IpMessage ipMessage) {
+        if (stopped) return;
         switch (ipMessage.getCommand()) {
             default:
                 break;
@@ -159,45 +159,39 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
             }
             break;
             case IpMessageConstants.MSG_SEND_FILE_REQUEST: {
-                postLogInfoToCallback(context.getResources().getString(R.string.receive_log_received_file_request)
-                        + context.getResources().getString(R.string.receive_log_ip) + senderIp + ","
-                        + context.getResources().getString(R.string.receive_log_port) + port);
-                if (this.senderIp != null) return;
-                final List<ReceiveFileItem> receiveFileItems = new ArrayList<>();
-                final String deviceName = String.valueOf(ipMessage.getDeviceName());
-                try {
-                    String[] fileInfos = ipMessage.getAdditionalMessage().split(":", -1);
-                    for (int i = 0; i < fileInfos.length; i++) {
-                        String fileInfo = fileInfos[i];
-                        String[] singleFileInfos = fileInfo.split(IpMessage.fileInfoSplit(), -1);
-                        if (singleFileInfos.length != 2) {
-                            throw new IllegalArgumentException("Invalid received file metadata");
-                        }
-                        receiveFileItems.add(new ReceiveFileItem(singleFileInfos[0], Long.parseLong(singleFileInfos[1])));
+                if (this.senderIp != null || netTcpFileReceiveTask != null) return;
+                String[] entries = ipMessage.getAdditionalMessage().split(":", TransferLimits.MAX_FILES + 1);
+                TransferLimits.checkCount(entries.length);
+                final List<ReceiveFileItem> offered = new ArrayList<>(entries.length);
+                long planned = 0;
+                for (String entry : entries) {
+                    String[] fields = entry.split(IpMessage.fileInfoSplit(), 3);
+                    if (fields.length != 2 || fields[0].length() > 255 || fields[1].isEmpty() || fields[1].length() > 19) {
+                        throw new IllegalArgumentException("Invalid received file metadata");
                     }
-                    this.senderIp = senderIp;
-                    this.port = port;
-                    this.receiveFileItems.clear();
-                    this.receiveFileItems.addAll(receiveFileItems);
-                } catch (Exception e) {
-                    e.printStackTrace();
-                    return;
+                    long length = Long.parseLong(fields[1]);
+                    planned = TransferLimits.addFileLength(planned, length);
+                    offered.add(new ReceiveFileItem(fields[0], length));
                 }
-                if (callback != null) {
-                    Global.handler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            callback.onFileReceiveRequest(NetReceiveTask.this, senderIp, deviceName, receiveFileItems);
+                this.senderIp = senderIp;
+                this.port = port;
+                this.receiveFileItems.clear();
+                this.receiveFileItems.addAll(offered);
+                if (callback != null) Global.handler.post(() -> {
+                    synchronized (NetReceiveTask.this) {
+                        if (!stopped && senderIp.equals(this.senderIp) && port == this.port
+                                && !receiveFileItems.isEmpty() && receiveFileItems.get(0) == offered.get(0)) {
+                            callback.onFileReceiveRequest(this, senderIp, ipMessage.getDeviceName(), offered);
                         }
-                    });
-                }
+                    }
+                });
             }
             break;
             case IpMessageConstants.MSG_SEND_FILE_CANCELED: {
                 postLogInfoToCallback(context.getResources().getString(R.string.receive_log_received_send_cancel)
                         + context.getResources().getString(R.string.receive_log_ip) + senderIp + ","
                         + context.getResources().getString(R.string.receive_log_port) + port);
-                if (senderIp.equals(this.senderIp)) {
+                if (senderIp.equals(this.senderIp) && port == this.port && netTcpFileReceiveTask == null) {
                     if (callback != null) Global.handler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -205,13 +199,16 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
                         }
                     });
                     this.senderIp = null;
+                    receiveFileItems.clear();
                 }
 
             }
             break;
             case IpMessageConstants.MSG_FILE_TRANSFERRING_INTERRUPT: {
-                if (netTcpFileReceiveTask != null) netTcpFileReceiveTask.setInterrupted();
+                if (!senderIp.equals(this.senderIp) || port != this.port || netTcpFileReceiveTask == null) return;
+                netTcpFileReceiveTask.setInterrupted();
                 this.senderIp = null;
+                receiveFileItems.clear();
                 if (callback != null) Global.handler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -223,6 +220,49 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
                         + context.getResources().getString(R.string.receive_log_port) + port);
             }
             break;
+        }
+    }
+
+    private static final String LOCAL_DOCUMENTS = "com.android.externalstorage.documents";
+
+    private interface AvailableSpace {
+        long get() throws IOException;
+    }
+
+    private static long usableSpace(File destination) throws IOException {
+        File existing = destination;
+        while (existing != null && !existing.exists()) existing = existing.getParentFile();
+        if (existing == null || !existing.isDirectory()) {
+            throw new IOException("Cannot check the receive storage volume");
+        }
+        return existing.getUsableSpace();
+    }
+
+    private static boolean isLocalDocument(Uri uri) {
+        return "content".equals(uri.getScheme()) && LOCAL_DOCUMENTS.equals(uri.getAuthority());
+    }
+
+    private static String receiveError(Exception e) {
+        String message = e.getMessage();
+        return message == null || message.trim().isEmpty() ? "Receive failed" : message;
+    }
+
+    @RequiresApi(21)
+    private static final class Api21 {
+        static long usableSpace(ParcelFileDescriptor handle) throws IOException {
+            try {
+                if (!OsConstants.S_ISREG(Os.fstat(handle.getFileDescriptor()).st_mode)) {
+                    throw new IOException("Receive document is not a local file");
+                }
+                StructStatVfs stat = Os.fstatvfs(handle.getFileDescriptor());
+                long blockSize = stat.f_frsize > 0 ? stat.f_frsize : stat.f_bsize;
+                if (blockSize <= 0 || stat.f_bavail < 0 || stat.f_bavail > Long.MAX_VALUE / blockSize) {
+                    throw new IOException("Invalid receive volume space");
+                }
+                return stat.f_bavail * blockSize;
+            } catch (ErrnoException e) {
+                throw new IOException("Cannot check the receive document volume", e);
+            }
         }
     }
 
@@ -279,6 +319,8 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
         private volatile boolean isInterrupted = false;
         private final ArrayList<ReceiveFileItem> receiveFileItems = new ArrayList<>();
         private final String targetIp;
+        private final int targetPort;
+        private long deadline;
         private volatile Socket socket;
         private long total = 0;
         private long progress = 0, progressCheck = 0;
@@ -289,51 +331,81 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
 
         private NetTcpFileReceiveTask(@NonNull String targetIp, List<ReceiveFileItem> receiveFileItems) {
             this.targetIp = targetIp;
+            this.targetPort = SPUtil.getPortNumber(context);
             this.receiveFileItems.addAll(receiveFileItems);
         }
 
         @Override
         public void run() {
-            super.run();
-            for (ReceiveFileItem fileItem : receiveFileItems) {
-                total += fileItem.length;
+            deadline = SystemClock.elapsedRealtime() + TransferLimits.BATCH_TIMEOUT_MS;
+            try {
+                receiveFiles();
+            } catch (Exception e) {
+                if (!isInterrupted) error_info.append(receiveError(e));
+            } finally {
+                synchronized (NetReceiveTask.this) {
+                    // 先投递旧批次的结果，再允许下个批次进入确认流程。
+                    if (callback != null && !stopped && !isInterrupted) Global.handler.post(() -> {
+                        if (!stopped && !isInterrupted) callback.onFileReceivedCompleted(error_info.toString());
+                    });
+                    if (error_info.length() == 0 && !isInterrupted) {
+                        postLogInfoToCallback(context.getResources().getString(R.string.receive_log_receiving_files_completed));
+                    }
+                    clearSender(this);
+                }
             }
+            EnvironmentUtil.requestUpdatingMediaDatabase(context);
+            context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_AVAILIBLE_STORAGE));
+        }
 
-            final boolean useDocumentTree = SPUtil.getIsSaved2ExternalStorage(context);
-            final File directory = useDocumentTree ? null : new File(SPUtil.getInternalSavePath(context));
-            for (int i = 0; i < receiveFileItems.size() && !isInterrupted; i++) {
-                final ReceiveFileItem item = receiveFileItems.get(i);
+        private void receiveFiles() throws Exception {
+            checkActive();
+            TransferLimits.checkCount(receiveFileItems.size());
+            for (ReceiveFileItem item : receiveFileItems) total = TransferLimits.addFileLength(total, item.length);
+            final File directory;
+            final DocumentFile documents;
+            if (SPUtil.getIsSaved2ExternalStorage(context)) {
+                if (Build.VERSION.SDK_INT < 21 || !isLocalDocument(Uri.parse(SPUtil.getExternalStorageUri(context)))) {
+                    throw new IOException("Receive document volume cannot be verified");
+                }
+                documents = OutputUtil.getExportPathDocumentFile(context);
+                if (!isLocalDocument(documents.getUri()) || !documents.isDirectory() || !documents.canWrite()) {
+                    throw new IOException("Invalid receive document directory");
+                }
+                directory = null;
+            } else {
+                File selected = new File(SPUtil.getInternalSavePath(context));
+                if (!selected.isAbsolute()) throw new IOException("Invalid receive directory");
+                directory = selected.getCanonicalFile();
+                TransferLimits.checkSpace(usableSpace(directory), total);
+                documents = null;
+            }
+            long remaining = total;
+            for (int i = 0; i < receiveFileItems.size(); i++) {
+                ReceiveFileItem item = receiveFileItems.get(i);
                 Socket connection = null;
                 try {
+                    checkActive();
+                    if (directory != null) TransferLimits.checkSpace(usableSpace(directory), remaining);
                     connection = new Socket();
                     socket = connection;
+                    connection.connect(new InetSocketAddress(targetIp, targetPort), timeout(TransferLimits.CONNECT_TIMEOUT_MS));
                     checkActive();
-                    connection.connect(new InetSocketAddress(targetIp, SPUtil.getPortNumber(context)));
-                    checkActive();
-                    if (callback != null) Global.handler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (!isInterrupted) callback.onFileReceiveStarted();
-                        }
+                    if (callback != null) Global.handler.post(() -> {
+                        if (!isInterrupted) callback.onFileReceiveStarted();
                     });
-                    InputStream input = connection.getInputStream();
-                    if (useDocumentTree) {
-                        receiveDocument(input, item, i + 1);
+                    if (documents != null) {
+                        receiveDocument(connection, documents, item, i + 1, remaining);
                     } else {
-                        try (ReceiveDestination target = new ReceiveDestination(directory)) {
-                            try (OutputStream output = new BufferedOutputStream(target.open())) {
-                                copyFile(input, output, target.getSavedName(), item, i + 1);
-                            }
-                            checkActive();
-                            target.commit();
-                        }
+                        receiveLocalFile(connection, directory, item, i + 1, remaining);
                     }
+                    remaining -= item.length;
                 } catch (Exception e) {
-                    if (isInterrupted) break;
-                    error_info.append(item.getFileName()).append(" : ").append(e).append("\n\n");
-                    e.printStackTrace();
-                    postLogInfoToCallback(context.getResources().getString(R.string.receive_log_receiving_file_exception)
-                            .replace("#N", String.valueOf(i + 1)) + e);
+                    if (!isInterrupted) {
+                        error_info.append(item.getFileName()).append(" : ").append(receiveError(e));
+                    }
+                    // 每个连接对应一个文件。失败后停止剩余接收，避免后续连接错配文件。
+                    break;
                 } finally {
                     socket = null;
                     if (connection != null) {
@@ -345,48 +417,59 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
                     }
                 }
             }
-            EnvironmentUtil.requestUpdatingMediaDatabase(context);
-            context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_AVAILIBLE_STORAGE));
-            if (callback != null && !isInterrupted) {
-                Global.handler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (!isInterrupted) callback.onFileReceivedCompleted(error_info.toString());
-                    }
-                });
-            }
-            senderIp = null;
-            if (error_info.length() == 0 && !isInterrupted) {
-                postLogInfoToCallback(context.getResources().getString(R.string.receive_log_receiving_files_completed));
+        }
+
+        private void receiveLocalFile(Socket connection, File directory, ReceiveFileItem item, int order,
+                                      long remainingBatch) throws IOException {
+            try (ReceiveDestination target = new ReceiveDestination(directory)) {
+                byte[] digest;
+                try (OutputStream output = new BufferedOutputStream(target.open())) {
+                    digest = copyFile(connection, output, target.getSavedName(), item, order,
+                            remainingBatch, directory::getUsableSpace);
+                }
+                try (InputStream staged = target.openForVerification()) {
+                    ReceivePayload.verify(staged, item.length, digest, processed -> checkActive());
+                }
+                TransferLimits.checkSpace(directory.getUsableSpace(), remainingBatch - item.length);
+                checkActive();
+                target.commit();
             }
         }
 
-        private void receiveDocument(InputStream input, ReceiveFileItem item, int order) throws Exception {
-            DocumentFile directory = OutputUtil.getExportPathDocumentFile(context);
-            if (!directory.isDirectory()) throw new IOException("Invalid receive document directory");
+        private void receiveDocument(Socket connection, DocumentFile directory, ReceiveFileItem item, int order,
+                                     long remainingBatch) throws Exception {
+            if (Build.VERSION.SDK_INT < 21) throw new IOException("Receive document volume cannot be verified");
             checkActive();
             String savedName = ReceiveDestination.newSavedName();
             DocumentFile staged = directory.createFile("application/octet-stream", "." + savedName + ".part");
             if (staged == null) throw new IOException("Cannot create a temporary receive document");
             boolean committed = false;
             try {
-                try (OutputStream output = OutputUtil.getOutputStreamForDocumentFile(context, staged)) {
-                    if (output == null) throw new IOException("Cannot open the temporary receive document");
-                    copyFile(input, output, savedName, item, order);
+                Uri uri = staged.getUri();
+                if (!isLocalDocument(uri)) throw new IOException("Unexpected receive document provider");
+                ParcelFileDescriptor descriptor = context.getContentResolver().openFileDescriptor(uri, "rw");
+                if (descriptor == null) throw new IOException("Cannot open the temporary receive document");
+                byte[] digest;
+                try (OutputStream output = new BufferedOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(descriptor))) {
+                    digest = copyFile(connection, output, savedName, item, order,
+                            remainingBatch, () -> Api21.usableSpace(descriptor));
                 }
                 checkActive();
-                if (directory.findFile(savedName) != null) {
-                    throw new IOException("Receive destination already exists");
+                ParcelFileDescriptor verification = context.getContentResolver().openFileDescriptor(uri, "r");
+                if (verification == null) throw new IOException("Cannot verify the temporary receive document");
+                try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(verification)) {
+                    Api21.usableSpace(verification); // 确认是本地普通文件，不从管道阻塞读取。
+                    ReceivePayload.verify(input, item.length, digest, processed -> checkActive());
+                    TransferLimits.checkSpace(Api21.usableSpace(verification), remainingBatch - item.length);
                 }
+                if (directory.findFile(savedName) != null) throw new IOException("Receive destination already exists");
                 checkActive();
                 if (!staged.renameTo(savedName)) throw new IOException("Cannot commit the received document");
                 committed = true;
             } finally {
                 if (!committed) {
                     try {
-                        if (!staged.delete()) {
-                            Log.w("NetReceiveTask", "Cannot clean up an incomplete received document");
-                        }
+                        if (!staged.delete()) Log.w("NetReceiveTask", "Cannot clean up an incomplete received document");
                     } catch (RuntimeException e) {
                         Log.w("NetReceiveTask", "Cannot clean up an incomplete received document", e);
                     }
@@ -396,48 +479,57 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
 
         private void checkActive() throws IOException {
             if (isInterrupted) throw new IOException("Receive interrupted");
+            if (SystemClock.elapsedRealtime() >= deadline) throw new SocketTimeoutException("Receive batch timed out");
         }
 
-        private void copyFile(InputStream input, OutputStream output, String savedName,
-                              ReceiveFileItem item, int order) throws IOException {
+        private int timeout(int maximum) throws IOException {
+            checkActive();
+            return TransferLimits.timeoutWithin(deadline - SystemClock.elapsedRealtime(), maximum);
+        }
+
+        private byte[] copyFile(Socket connection, OutputStream output, String savedName, ReceiveFileItem item,
+                                int order, long remainingBatch, AvailableSpace space) throws IOException {
             checkActive();
             final String displayPath = SPUtil.getDisplayingExportPath(context) + "/" + savedName;
             reportProgress(displayPath);
             postLogInfoToCallback(context.getResources().getString(R.string.receive_log_starting_receiving_files)
                     .replace("#N", String.valueOf(order)).replace("#P", displayPath)
-                    .replace("#L", Formatter.formatFileSize(context, item.getLength())));
-            byte[] buffer = new byte[1024];
-            long received = 0;
-            int length;
-            while ((length = input.read(buffer)) != -1) {
-                checkActive();
-                if (length > item.getLength() - received) {
-                    throw new IOException("Received file length does not match the request");
+                    .replace("#L", Formatter.formatFileSize(context, item.length)));
+            return ReceivePayload.copy(connection.getInputStream(), output, item.length, new ReceivePayload.Checkpoint() {
+                private long nextSpaceCheck;
+                private int previousTimeout;
+
+                @Override
+                public void check(long processed) throws IOException {
+                    checkActive();
+                    if (processed >= nextSpaceCheck) {
+                        output.flush();
+                        TransferLimits.checkSpace(space.get(), remainingBatch - processed);
+                        nextSpaceCheck = processed + TransferLimits.SPACE_CHECK_INTERVAL;
+                    }
+                    int currentTimeout = timeout(TransferLimits.READ_TIMEOUT_MS);
+                    if (currentTimeout != previousTimeout) {
+                        connection.setSoTimeout(currentTimeout);
+                        previousTimeout = currentTimeout;
+                    }
                 }
-                output.write(buffer, 0, length);
-                received += length;
+            }, length -> {
                 progress += length;
                 speedOfBytes += length;
                 if (progress - progressCheck > 100 * 1024) {
                     progressCheck = progress;
                     reportProgress(displayPath);
                 }
-                long currentTime = System.currentTimeMillis();
-                if (currentTime - checkTime > 1000) {
-                    checkTime = currentTime;
+                long now = SystemClock.elapsedRealtime();
+                if (now - checkTime > 1000) {
+                    checkTime = now;
                     final long speed = speedOfBytes;
                     speedOfBytes = 0;
-                    if (callback != null) Global.handler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (!isInterrupted) callback.onSpeed(speed);
-                        }
+                    if (callback != null) Global.handler.post(() -> {
+                        if (!isInterrupted) callback.onSpeed(speed);
                     });
                 }
-            }
-            if (received != item.getLength()) {
-                throw new IOException("Received file length does not match the request");
-            }
+            });
         }
 
         private void reportProgress(final String displayPath) {

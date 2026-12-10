@@ -24,17 +24,32 @@ public class IpMessage {
     }
 
     public IpMessage(String protocolString) {
-        String[] args = protocolString.split(":");
-        version = args[0];
-        packageNumber = args[1];
-        deviceName = args[2];
-        command = Integer.parseInt(args[3]);
-        if (args.length >= 5) {
-            additionalMessage = args[4];
+        if (protocolString == null || protocolString.length() > IpMessageConstants.MAX_DATAGRAM_BYTES) {
+            throw new IllegalArgumentException("Invalid LAN message length");
         }
-        for (int i = 5; i < args.length; i++) {
-            additionalMessage += ":" + args[i];
+        String[] fields = protocolString.split(":", 5);
+        if (fields.length < 4 || !String.valueOf(IpMessageConstants.VERSION).equals(fields[0])
+                || fields[1].isEmpty() || fields[1].length() > 19 || fields[2].trim().isEmpty()
+                || fields[2].length() > 128 || fields[3].length() != 1) {
+            throw new IllegalArgumentException("Invalid LAN message header");
         }
+        for (int i = 0; i < fields[1].length(); i++) {
+            char c = fields[1].charAt(i);
+            if (c < '0' || c > '9') throw new IllegalArgumentException("Invalid LAN message number");
+        }
+        for (int i = 0; i < fields[2].length(); i++) {
+            if (Character.isISOControl(fields[2].charAt(i))) throw new IllegalArgumentException("Invalid LAN device name");
+        }
+        int parsedCommand = fields[3].charAt(0) - '0';
+        if (parsedCommand < IpMessageConstants.MSG_REQUEST_ONLINE_DEVICES
+                || parsedCommand > IpMessageConstants.MSG_FILE_TRANSFERRING_INTERRUPT) {
+            throw new IllegalArgumentException("Unknown LAN command");
+        }
+        version = fields[0];
+        packageNumber = fields[1];
+        deviceName = fields[2];
+        command = parsedCommand;
+        if (fields.length == 5) additionalMessage = fields[4];
     }
 
     public String getVersion() {
@@ -97,7 +112,7 @@ public class IpMessage {
      * 单个文件信息的切割符 0x07
      */
     public static String fileInfoSplit() {
-        return new String(new byte[]{0x07});
+        return "\u0007";
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.github.ghmxr.apkextractor.net;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -9,68 +10,89 @@ import androidx.annotation.Nullable;
 import com.github.ghmxr.apkextractor.items.IpMessage;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 
+import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
 
 public class UdpThread extends Thread {
+    private static final String TAG = "UdpThread";
+    private static final Charset UTF8 = Charset.forName("UTF-8");
+    private static volatile DatagramSocket datagramSocket;
 
-    private static DatagramSocket datagramSocket;
-
-    private boolean workFlag = true;
-    private final DatagramPacket datagramPacket = new DatagramPacket(new byte[65500], 65500);
-
+    private final DatagramSocket receiveSocket;
     private final UdpThreadCallback callback;
+    private long lastWarning = -1;
 
     public UdpThread(@NonNull Context context, @Nullable UdpThreadCallback callback) throws Exception {
-        super();
         this.callback = callback;
-        openUdpSocket(SPUtil.getPortNumber(context));
+        receiveSocket = openUdpSocket(SPUtil.getPortNumber(context));
     }
 
     @Override
     public void run() {
-        super.run();
-        while (workFlag) {
-            if (datagramSocket == null) {
-                workFlag = false;
-                return;
-            }
-            try {
-                datagramSocket.receive(datagramPacket);
-                String ipMsgStr = new String(datagramPacket.getData(), 0, datagramPacket.getLength());
-                Log.d("UDPReceived", ipMsgStr + " fromIP:" + datagramPacket.getAddress().getHostName() + " fromPost:" + datagramPacket.getPort());
-                final IpMessage ipMessage = new IpMessage(ipMsgStr);
-                if (callback != null) {
-                    callback.onIpMessageReceived(datagramPacket.getAddress().getHostAddress(), datagramPacket.getPort(), ipMessage);
+        // 多留一个字节，以便拒绝超出限制后被截断的报文。
+        byte[] buffer = new byte[IpMessageConstants.MAX_DATAGRAM_BYTES + 1];
+        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+        try {
+            while (!receiveSocket.isClosed()) {
+                packet.setLength(buffer.length);
+                receiveSocket.receive(packet);
+                if (receiveSocket.isClosed()) break;
+                IpMessage message = decode(packet);
+                if (message == null) {
+                    warnInvalidMessage();
+                    continue;
                 }
-                datagramPacket.setLength(65500);
-            } catch (Exception e) {
-                e.printStackTrace();
-                workFlag = false;
-                return;
+                if (callback != null) {
+                    try {
+                        callback.onIpMessageReceived(packet.getAddress().getHostAddress(), packet.getPort(), message);
+                    } catch (IllegalArgumentException e) {
+                        // 例如清单超限或字段无效；此错误仅属于当前报文。
+                        warnInvalidMessage();
+                    }
+                }
             }
+        } catch (IOException e) {
+            if (!receiveSocket.isClosed()) Log.w(TAG, "LAN receive socket failed");
+        } finally {
+            stopUdp();
         }
     }
 
-    public DatagramSocket getDatagramSocket() {
-        return datagramSocket;
+    static IpMessage decode(DatagramPacket packet) {
+        if (packet.getLength() == 0 || packet.getLength() > IpMessageConstants.MAX_DATAGRAM_BYTES) return null;
+        try {
+            String text = UTF8.newDecoder().decode(ByteBuffer.wrap(packet.getData(), packet.getOffset(), packet.getLength())).toString();
+            return new IpMessage(text);
+        } catch (CharacterCodingException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private void warnInvalidMessage() {
+        long now = SystemClock.elapsedRealtime();
+        if (lastWarning < 0 || now - lastWarning >= 1000) {
+            lastWarning = now;
+            Log.w(TAG, "Ignored malformed or over-limit LAN message");
+        }
     }
 
     public void stopUdp() {
-        workFlag = false;
-        interrupt();
-        closeUdpSocket();
+        synchronized (UdpThread.class) {
+            receiveSocket.close();
+            if (datagramSocket == receiveSocket) datagramSocket = null;
+        }
     }
 
-    private static void openUdpSocket(int portNumber) throws Exception {
-        if (datagramSocket != null) datagramSocket.close();
-        datagramSocket = new DatagramSocket(portNumber);
-    }
-
-    public static void closeUdpSocket() {
+    private static synchronized DatagramSocket openUdpSocket(int portNumber) throws IOException {
         if (datagramSocket != null) datagramSocket.close();
         datagramSocket = null;
+        datagramSocket = new DatagramSocket(portNumber);
+        return datagramSocket;
     }
 
     public interface UdpThreadCallback {
@@ -78,8 +100,9 @@ public class UdpThread extends Thread {
     }
 
     public static class UdpSendTask extends Thread {
-        private String ipMsgStr;
-        private InetAddress targetInetAddress;
+        private final DatagramSocket socket = datagramSocket;
+        private final String ipMsgStr;
+        private final InetAddress targetInetAddress;
         private final int targetPort;
         private final UdpSendTaskCallback callback;
 
@@ -93,21 +116,13 @@ public class UdpThread extends Thread {
         @Override
         public void run() {
             try {
-                if (datagramSocket == null || datagramSocket.isClosed()) {
-                    return;
-                }
-                byte[] sendBuffer = ipMsgStr.getBytes();
-                DatagramPacket datagramPacket = new DatagramPacket(sendBuffer, 0, sendBuffer.length, targetInetAddress, targetPort);
-                datagramSocket.send(datagramPacket);
-                Log.d("UDPSent", ipMsgStr + "  targetIP:" + datagramPacket.getAddress().getHostName() + " targetPort:" + datagramPacket.getPort());
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-            try {
-                IpMessage ipMessage = new IpMessage(ipMsgStr);
-                if (callback != null) callback.onUdpSentCompleted(ipMessage);
-            } catch (Exception e) {
-                e.printStackTrace();
+                if (socket == null || socket.isClosed()) return;
+                byte[] bytes = ipMsgStr.getBytes(UTF8);
+                if (bytes.length == 0 || bytes.length > IpMessageConstants.MAX_DATAGRAM_BYTES) return;
+                socket.send(new DatagramPacket(bytes, bytes.length, targetInetAddress, targetPort));
+                if (callback != null) callback.onUdpSentCompleted(new IpMessage(ipMsgStr));
+            } catch (IOException | IllegalArgumentException e) {
+                if (socket != null && !socket.isClosed()) Log.w(TAG, "LAN control message was not sent");
             }
         }
 
