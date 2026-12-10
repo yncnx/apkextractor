@@ -22,7 +22,6 @@ import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
@@ -37,7 +36,6 @@ import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
-import androidx.documentfile.provider.DocumentFile;
 
 import com.github.ghmxr.apkextractor.Constants;
 import com.github.ghmxr.apkextractor.Global;
@@ -740,8 +738,9 @@ public class EnvironmentUtil {
     }
 
     public static boolean hasDataObbPermission() {
-        return DocumentFileUtil.canReadDataPathByDocumentFile() && DocumentFileUtil.canReadObbPathByDocumentFile()
-                && DocumentFileUtil.canWriteDataPathByDocumentFile() && DocumentFileUtil.canWriteObbPathByDocumentFile();
+        Context context = MyApplication.getApplication();
+        return DataObbAccess.hasGrant(context, DataObbAccess.restoreTreeId(true, null), true)
+                && DataObbAccess.hasGrant(context, DataObbAccess.restoreTreeId(false, null), true);
     }
 
     public static void showGrantDataObbPermissionDialog(final Activity activity) {
@@ -761,34 +760,6 @@ public class EnvironmentUtil {
                     }
                 })
                 .show();
-    }
-
-    public static void jump2DataPath(Activity activity, int requestCode) {
-        jump2Path(activity, requestCode, Global.URI_DATA);
-    }
-
-    public static void jump2ObbPath(Activity activity, int requestCode) {
-        jump2Path(activity, requestCode, Global.URI_OBB);
-    }
-
-    public static void jump2DataPathOfPackageName(Activity activity, int requestCode, String packageName) {
-        jump2Path(activity, requestCode, Global.URI_DATA + "%2F" + packageName);
-    }
-
-    public static void jump2ObbPathOfPackageName(Activity activity, int requestCode, String packageName) {
-        jump2Path(activity, requestCode, Global.URI_OBB + "%2F" + packageName);
-    }
-
-    public static void jump2Path(Activity activity, int requestCode, String uri) {
-        if (Build.VERSION.SDK_INT < 26) return;
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-        intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
-                DocumentFile.fromTreeUri(activity,
-                        Uri.parse(uri)).getUri());
-        activity.startActivityForResult(intent, requestCode);
     }
 
     public static void clip2Clipboard(String content) {

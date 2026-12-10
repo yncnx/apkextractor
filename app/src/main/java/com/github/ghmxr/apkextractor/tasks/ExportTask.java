@@ -1,6 +1,5 @@
 package com.github.ghmxr.apkextractor.tasks;
 
-import android.Manifest;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -9,16 +8,16 @@ import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.PermissionChecker;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.github.ghmxr.apkextractor.Constants;
 import com.github.ghmxr.apkextractor.Global;
+import com.github.ghmxr.apkextractor.R;
 import com.github.ghmxr.apkextractor.items.AppItem;
 import com.github.ghmxr.apkextractor.items.FileItem;
 import com.github.ghmxr.apkextractor.items.ImportItem;
 import com.github.ghmxr.apkextractor.utils.ApkSignatures;
-import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
+import com.github.ghmxr.apkextractor.utils.DataObbAccess;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
 import com.github.ghmxr.apkextractor.utils.OutputUtil;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
@@ -220,9 +219,7 @@ public class ExportTask extends Thread {
 
     // null 仅表示已确认不存在，不表示缺权限或查询失败。
     static ZipBackup.Source findExtraSource(Context context, String packageName, boolean data) throws IOException {
-        if (Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION
-                && PermissionChecker.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                == PermissionChecker.PERMISSION_GRANTED) {
+        if (DataObbAccess.usesLegacyStorage(context)) {
             File root = new File(StorageUtil.getMainExternalStoragePath());
             if (!root.isAbsolute() || !root.isDirectory()) throw new IOException("Backup storage is unavailable");
             File android = ZipBackup.findLocalDirectory(root.getCanonicalFile(), "Android");
@@ -233,25 +230,16 @@ public class ExportTask extends Thread {
             File folder = ZipBackup.findLocalDirectory(category, packageName);
             return folder == null ? null : ZipBackup.fileSource(folder);
         }
-        if (Build.VERSION.SDK_INT < 21) throw new IOException("Backup directory permission is unavailable");
-        try {
-            ContentResolver resolver = context.getContentResolver();
-            if (Build.VERSION.SDK_INT < Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
-                DocumentFile root = data ? DocumentFileUtil.getDataDocumentFile() : DocumentFileUtil.getObbDocumentFile();
-                if (root == null || !root.canRead() || !root.isDirectory()) throw new IOException("Backup tree is not readable");
-                return BackupDocuments.findDirectory(resolver, root.getUri(), packageName);
-            }
-            DocumentFile folder = data ? DocumentFileUtil.getDataDocumentFileOf(packageName)
-                    : DocumentFileUtil.getObbDocumentFileOf(packageName);
-            if (folder == null || !folder.canRead() || !folder.isDirectory()) throw new IOException("Backup folder is not readable");
-            ZipBackup.Source source = BackupDocuments.source(resolver, folder.getUri());
-            if (!source.directory || !packageName.equals(source.name)) throw new IOException("Unexpected backup folder identity");
-            return source;
-        } catch (IOException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IOException("Cannot access backup folder", e);
+        if (Build.VERSION.SDK_INT < 21) throw new IOException(context.getString(R.string.data_obb_tree_unavailable));
+        String tree = DataObbAccess.restoreTreeId(data, packageName);
+        DocumentFile root = DataObbAccess.requireTree(context, tree, false);
+        ContentResolver resolver = context.getContentResolver();
+        if (Build.VERSION.SDK_INT < Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
+            return BackupDocuments.findDirectory(resolver, root.getUri(), packageName);
         }
+        ZipBackup.Source source = BackupDocuments.source(resolver, root.getUri());
+        if (!source.directory || !packageName.equals(source.name)) throw new IOException("Unexpected backup folder identity");
+        return source;
     }
 
     public interface ExportProgressListener {

@@ -126,8 +126,13 @@ public class ZipFileUtil {
 
         public @NonNull
         ArrayList<String> getResolvedPackageNames() {
+            return new ArrayList<>(getResolvedPackageNames(null));
+        }
+
+        public List<String> getResolvedPackageNames(ZipRestorePath.Kind kind) {
             HashSet<String> hashSet = new HashSet<>();
             for (ZipRestorePath entry : entries) {
+                if (kind != null && entry.getKind() != kind) continue;
                 String packageName = entry.getPackageName();
                 if (packageName != null) {
                     hashSet.add(packageName);

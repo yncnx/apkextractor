@@ -2,13 +2,11 @@ package com.github.ghmxr.apkextractor.activities;
 
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
@@ -16,9 +14,7 @@ import androidx.appcompat.app.AlertDialog;
 import com.github.ghmxr.apkextractor.Global;
 import com.github.ghmxr.apkextractor.R;
 import com.github.ghmxr.apkextractor.tasks.GetDataObbTask;
-import com.github.ghmxr.apkextractor.ui.ToastManager;
-import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
-import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
+import com.github.ghmxr.apkextractor.utils.DataObbAccess;
 
 public class GrantActivity extends BaseActivity {
     @Override
@@ -43,8 +39,7 @@ public class GrantActivity extends BaseActivity {
                     showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_no_need, new Runnable() {
                         @Override
                         public void run() {
-                            jumpToGrantPage(0, Global.URI_DATA);
-                            ToastManager.showToast(GrantActivity.this, getResources().getString(R.string.dialog_grant_toast_data), Toast.LENGTH_SHORT);
+                            jumpToGrantPage(0);
                         }
                     });
                     return;
@@ -52,8 +47,7 @@ public class GrantActivity extends BaseActivity {
                 showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_attention_data, new Runnable() {
                     @Override
                     public void run() {
-                        jumpToGrantPage(0, Global.URI_DATA);
-                        ToastManager.showToast(GrantActivity.this, getResources().getString(R.string.dialog_grant_toast_data), Toast.LENGTH_SHORT);
+                        jumpToGrantPage(0);
                     }
                 });
             }
@@ -66,8 +60,7 @@ public class GrantActivity extends BaseActivity {
                     showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_no_need, new Runnable() {
                         @Override
                         public void run() {
-                            jumpToGrantPage(1, Global.URI_OBB);
-                            ToastManager.showToast(GrantActivity.this, getResources().getString(R.string.dialog_grant_toast_obb), Toast.LENGTH_SHORT);
+                            jumpToGrantPage(1);
                         }
                     });
                     return;
@@ -75,14 +68,15 @@ public class GrantActivity extends BaseActivity {
                 showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_attention_obb, new Runnable() {
                     @Override
                     public void run() {
-                        jumpToGrantPage(1, Global.URI_OBB);
-                        ToastManager.showToast(GrantActivity.this, getResources().getString(R.string.dialog_grant_toast_obb), Toast.LENGTH_SHORT);
+                        jumpToGrantPage(1);
                     }
                 });
             }
         });
 
         if (Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
+            findViewById(R.id.grant_data).setEnabled(false);
+            findViewById(R.id.grant_obb).setEnabled(false);
             new AlertDialog.Builder(this).setTitle(getResources().getString(R.string.dialog_grant_attention_title))
                     .setMessage(getResources().getString(R.string.dialog_grant_higher_api))
                     .setPositiveButton(getResources().getString(R.string.action_confirm), new DialogInterface.OnClickListener() {
@@ -101,8 +95,14 @@ public class GrantActivity extends BaseActivity {
     }
 
     private void refreshPermissionStatus() {
-        ((TextView) findViewById(R.id.grant_data_value)).setText(getResources().getString(DocumentFileUtil.canWriteDataPathByDocumentFile() ? R.string.permission_granted : R.string.permission_denied));
-        ((TextView) findViewById(R.id.grant_obb_value)).setText(getResources().getString(DocumentFileUtil.canWriteObbPathByDocumentFile() ? R.string.permission_granted : R.string.permission_denied));
+        ((TextView) findViewById(R.id.grant_data_value)).setText(getResources().getString(grantStatus(true)));
+        ((TextView) findViewById(R.id.grant_obb_value)).setText(getResources().getString(grantStatus(false)));
+    }
+
+    private int grantStatus(boolean data) {
+        if (Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) return R.string.data_obb_each_package;
+        return DataObbAccess.hasGrant(this, DataObbAccess.restoreTreeId(data, null), true)
+                ? R.string.permission_granted : R.string.permission_denied;
     }
 
     private void showAttentionDialog(int titleResId, int contentMessageId, final Runnable action_confirm) {
@@ -125,52 +125,20 @@ public class GrantActivity extends BaseActivity {
                 .show();
     }
 
-    private void jumpToGrantPage(int requestCode, String uri) {
-        EnvironmentUtil.jump2Path(this, requestCode, uri);
+    private void jumpToGrantPage(int requestCode) {
+        if (Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) return;
+        DataObbAccess.requestTree(this, requestCode, DataObbAccess.restoreTreeId(requestCode == 0, null), true);
     }
-
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, @Nullable final Intent data) {
-
-        if (requestCode == 0 && RESULT_OK == resultCode && data != null && data.getData() != null) {
-            String uriString = data.getData().getPath();
-            uriString = String.valueOf(uriString).toLowerCase();
-            if (uriString.endsWith("primary:android/data")) {
-                takePersistPermission(data.getData());
-            } else {
-                showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_warn, new Runnable() {
-                    @Override
-                    public void run() {
-                        takePersistPermission(data.getData());
-                    }
-                });
-            }
-
-        } else if (requestCode == 1 && RESULT_OK == resultCode && data != null && data.getData() != null) {
-            String uriString = data.getData().getPath();
-            uriString = String.valueOf(uriString).toLowerCase();
-            if (uriString.endsWith("primary:android/obb")) {
-                takePersistPermission(data.getData());
-            } else {
-                showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_warn, new Runnable() {
-                    @Override
-                    public void run() {
-                        takePersistPermission(data.getData());
-                    }
-                });
-            }
-        }
-
-        refreshPermissionStatus();
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-    }
-
-    private void takePersistPermission(Uri uri) {
-        if (Build.VERSION.SDK_INT >= 19) {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if ((requestCode != 0 && requestCode != 1)
+                || Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) return;
+        if (DataObbAccess.acceptResult(this, resultCode, data, DataObbAccess.restoreTreeId(requestCode == 0, null), true)) {
             GetDataObbTask.clearDataObbSizeCache();
         }
+        refreshPermissionStatus();
     }
 
     @Override

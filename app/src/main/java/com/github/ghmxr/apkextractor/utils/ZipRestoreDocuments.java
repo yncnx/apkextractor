@@ -25,19 +25,14 @@ public final class ZipRestoreDocuments {
         this.parent = parent;
     }
 
-    public static ZipRestoreDocuments resolve(ZipRestorePath path, boolean create) throws Exception {
+    public static ZipRestoreDocuments resolve(ZipRestorePath path, DocumentFile directory, boolean create) throws IOException {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || path.getKind() == ZipRestorePath.Kind.APK) {
             throw new IOException("Document tree unavailable for ZIP data restore");
         }
         path.checkDocumentNames();
         boolean packageTree = Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION;
-        boolean data = path.getKind() == ZipRestorePath.Kind.DATA;
         int depth = packageTree ? 3 : 2;
         String treeId = path.documentId(depth);
-        DocumentFile directory = packageTree
-                ? (data ? DocumentFileUtil.getDataDocumentFileOf(path.getPackageName())
-                        : DocumentFileUtil.getObbDocumentFileOf(path.getPackageName()))
-                : (data ? DocumentFileUtil.getDataDocumentFile() : DocumentFileUtil.getObbDocumentFile());
         checkLocation(directory, treeId, treeId);
         if (create && !directory.canWrite()) throw new IOException("ZIP restore tree is not writable");
         while (depth < path.size() - 1) {

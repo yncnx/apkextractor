@@ -1,14 +1,11 @@
 package com.github.ghmxr.apkextractor.tasks;
 
-import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.util.Log;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.core.content.PermissionChecker;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.github.ghmxr.apkextractor.Constants;
@@ -19,6 +16,7 @@ import com.github.ghmxr.apkextractor.items.ImportItem;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
 import com.github.ghmxr.apkextractor.utils.ApkSetCompatibility;
 import com.github.ghmxr.apkextractor.utils.ApkSetManifest;
+import com.github.ghmxr.apkextractor.utils.DataObbAccess;
 import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
 import com.github.ghmxr.apkextractor.utils.SplitSetInstaller;
 import com.github.ghmxr.apkextractor.utils.OutputUtil;
@@ -37,10 +35,12 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.Map;
+import java.util.Set;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -59,6 +59,9 @@ public class ImportTask extends Thread {
     private long speed_bytes = 0;
     private long speed_check_time = 0;
     private final boolean isExternal;
+    private final Set<String> approvedTrees;
+    private final Map<String, DocumentFile> restoreRoots = new HashMap<>();
+    private boolean legacyStorage;
     private final LinkedList<ImportItem> apkItems = new LinkedList<>();
     private final HashSet<String> restoredPackages = new HashSet<>();
 
@@ -77,11 +80,13 @@ public class ImportTask extends Thread {
     private int restoredApkCount;
     private volatile boolean overwriteConfirmed;
 
-    public ImportTask(@NonNull Context context, @NonNull List<ImportItem> importItems, ImportTaskCallback callback) {
+    public ImportTask(@NonNull Context context, @NonNull List<ImportItem> importItems,
+                      @NonNull Set<String> approvedTrees, ImportTaskCallback callback) {
         super();
         this.context = context;
         importItemArrayList.addAll(importItems);
         this.callback = callback;
+        this.approvedTrees = new HashSet<>(approvedTrees);
         isExternal = SPUtil.getIsSaved2ExternalStorage(context);
     }
 
@@ -93,6 +98,12 @@ public class ImportTask extends Thread {
     @Override
     public void run() {
         super.run();
+        if (!prepareRestoreTrees()) {
+            if (!isInterrupted && callback != null) Global.handler.post(() -> {
+                if (!isInterrupted) callback.onImportTaskFinished(error_info_list);
+            });
+            return;
+        }
         for (ImportItem importItem : importItemArrayList) {
             if (isInterrupted) break;
             if (importItem.getImportType() != ImportItem.ImportType.ZIP) continue;
@@ -258,10 +269,29 @@ public class ImportTask extends Thread {
         discardIncompleteFile();
     }
 
+    /** 权限可能在确认或跳过查重期间改变；任何恢复开始前重新验证。 */
+    private boolean prepareRestoreTrees() {
+        legacyStorage = approvedTrees.isEmpty() && DataObbAccess.usesLegacyStorage(context);
+        if (legacyStorage) return !isInterrupted;
+        for (ImportItem item : importItemArrayList) {
+            if ((item.importData || item.importObb) && approvedTrees.isEmpty()) {
+                error_info_list.add(context.getString(R.string.data_obb_grant_missing));
+                return false;
+            }
+        }
+        for (String tree : approvedTrees) {
+            if (isInterrupted) return false;
+            try {
+                restoreRoots.put(tree, DataObbAccess.requireTree(context, tree, true));
+            } catch (IOException e) {
+                error_info_list.add(e.getMessage());
+            }
+        }
+        return error_info_list.isEmpty() && !isInterrupted;
+    }
+
     private void restoreDataObb(InputStream input, ZipRestorePath path) throws Exception {
-        if (Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION
-                && PermissionChecker.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                == PermissionChecker.PERMISSION_GRANTED) {
+        if (legacyStorage) {
             File root = new File(StorageUtil.getMainExternalStoragePath());
             File target = path.prepareLegacyFile(root);
             currentWritePath = target.getPath();
@@ -278,7 +308,10 @@ public class ImportTask extends Thread {
                 currentWrtingFileItem = null;
             }
         } else {
-            ZipRestoreDocuments destination = ZipRestoreDocuments.resolve(path, true);
+            String tree = DataObbAccess.restoreTreeId(path.getKind() == ZipRestorePath.Kind.DATA, path.getPackageName());
+            DocumentFile root = restoreRoots.get(tree);
+            if (root == null) throw new IOException(context.getString(R.string.data_obb_unverified_target, tree));
+            ZipRestoreDocuments destination = ZipRestoreDocuments.resolve(path, root, true);
             DocumentFile existing = destination.findFile();
             requireConfirmedOverwrite(existing != null);
             DocumentFile pending = destination.createPending();

@@ -1,24 +1,30 @@
 package com.github.ghmxr.apkextractor.tasks;
 
-import android.Manifest;
-import android.os.Build;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.PermissionChecker;
 import androidx.documentfile.provider.DocumentFile;
 
+import android.content.Context;
+
 import com.github.ghmxr.apkextractor.Global;
+import com.github.ghmxr.apkextractor.R;
 import com.github.ghmxr.apkextractor.MyApplication;
 import com.github.ghmxr.apkextractor.items.ImportItem;
+import com.github.ghmxr.apkextractor.utils.DataObbAccess;
 import com.github.ghmxr.apkextractor.utils.StorageUtil;
 import com.github.ghmxr.apkextractor.utils.ZipFileUtil;
 import com.github.ghmxr.apkextractor.utils.ZipRestoreDocuments;
 import com.github.ghmxr.apkextractor.utils.ZipRestorePath;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public class GetImportLengthAndDuplicateInfoTask extends Thread {
 
@@ -38,17 +44,21 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
     @Override
     public void run() {
         super.run();
-        //final StringBuilder stringBuilder=new StringBuilder();
+        Context context = MyApplication.getApplication();
+        boolean legacy = DataObbAccess.usesLegacyStorage(context);
+        Set<String> trees = new LinkedHashSet<>();
+        List<String> blocked = new ArrayList<>();
+        Map<String, DocumentFile> roots = new HashMap<>();
         final ArrayList<String> duplication_infos = new ArrayList<>();
         long total = 0;
         int failures = 0;
-        for (int i = 0; i < importItems.size(); i++) {
+        for (ImportItem importItem : importItems) {
             if (isInterrupted) return;
             try {
-                ImportItem importItem = importItems.get(i);
                 ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo();
-                if (zipFileInfo == null) {
-                    zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
+                if (zipFileInfo == null) zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
+                if (!legacy && (importItem.importData || importItem.importObb)) {
+                    DataObbAccess.addRestoreTrees(trees, zipFileInfo, importItem.importData, importItem.importObb);
                 }
                 if (importItem.importData) {
                     total += zipFileInfo.getDataSize();
@@ -65,15 +75,29 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
 
             } catch (Exception e) {
                 failures++;
+                if (!legacy && (importItem.importData || importItem.importObb)) {
+                    blocked.add(context.getString(R.string.data_obb_unverified_archive, importItem.getFileItem().getName()));
+                }
             }
         }
-
-        final long total_length = total;
-        if (callback != null && !isInterrupted) Global.handler.post(new Runnable() {
-            @Override
-            public void run() {
-                callback.onTotalLengthChecked(total_length);
+        for (String tree : trees) {
+            if (isInterrupted) return;
+            try {
+                roots.put(tree, DataObbAccess.requireTree(context, tree, true));
+            } catch (IOException e) {
+                blocked.add(e.getMessage());
             }
+        }
+        if (!blocked.isEmpty()) {
+            if (callback != null) Global.handler.post(() -> {
+                if (!isInterrupted) callback.onRestoreBlocked(blocked);
+            });
+            return;
+        }
+
+        final long totalLength = total;
+        if (callback != null) Global.handler.post(() -> {
+            if (!isInterrupted) callback.onPreflightReady(totalLength, trees);
         });
 
         for (int i = 0; i < importItems.size(); i++) {
@@ -84,9 +108,6 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
                 if (zipFileInfo == null) {
                     zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
                 }
-                boolean legacy = Build.VERSION.SDK_INT < Global.USE_DOCUMENT_FILE_SDK_VERSION
-                        && PermissionChecker.checkSelfPermission(MyApplication.getApplication(), Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                        == PermissionChecker.PERMISSION_GRANTED;
                 for (ZipRestorePath path : zipFileInfo.getEntries()) {
                     if (isInterrupted) break;
                     if (path.getKind() == ZipRestorePath.Kind.APK
@@ -99,7 +120,9 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
                             File target = path.resolveLegacyFile(new File(StorageUtil.getMainExternalStoragePath()));
                             if (target.exists()) duplication_infos.add(target.getPath());
                         } else {
-                            ZipRestoreDocuments destination = ZipRestoreDocuments.resolve(path, false);
+                            String tree = DataObbAccess.restoreTreeId(path.getKind() == ZipRestorePath.Kind.DATA,
+                                    path.getPackageName());
+                            ZipRestoreDocuments destination = ZipRestoreDocuments.resolve(path, roots.get(tree), false);
                             DocumentFile existing = destination == null ? null : destination.findFile();
                             if (existing != null) duplication_infos.add(existing.getUri().getPath());
                         }
@@ -116,8 +139,10 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
         if (callback != null && !isInterrupted) Global.handler.post(new Runnable() {
             @Override
             public void run() {
-                callback.onCheckingFailed(check_failures);
-                callback.onCheckingFinished(duplication_infos, false);
+                if (!isInterrupted) {
+                    callback.onCheckingFailed(check_failures);
+                    callback.onCheckingFinished(duplication_infos, false);
+                }
             }
         });
     }
@@ -127,7 +152,9 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
     }
 
     public interface GetImportLengthAndDuplicateInfoCallback {
-        void onTotalLengthChecked(long total);
+        void onPreflightReady(long total, @NonNull Set<String> trees);
+
+        void onRestoreBlocked(@NonNull List<String> reasons);
 
         /** 未能完成检查的条目数；大于零时不能把结果当作“无重复”。 */
         void onCheckingFailed(int failures);

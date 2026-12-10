@@ -28,7 +28,6 @@ import com.github.ghmxr.apkextractor.ui.ImportingDataObbDialog;
 import com.github.ghmxr.apkextractor.ui.ImportingDialog;
 import com.github.ghmxr.apkextractor.ui.ShareSelectionDialog;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
-import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
 import com.github.ghmxr.apkextractor.utils.PackageTransfer;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.google.android.material.snackbar.Snackbar;
@@ -40,6 +39,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.Vector;
 
 public class Global {
@@ -87,8 +87,6 @@ public class Global {
         }
     }
 
-    public static final String URI_DATA = "content://com.android.externalstorage.documents/tree/primary%3AAndroid%2Fdata";
-    public static final String URI_OBB = "content://com.android.externalstorage.documents/tree/primary%3AAndroid%2Fobb";
 
     /**
      * 从API30开始，外置data和obb路径不能直接使用File访问，使用documentFile访问data和obb的版本
@@ -277,7 +275,6 @@ public class Global {
                 showCheckingDuplicationDialogAndStartImporting(activity, importItems2, callback);
             }
         }).show();
-        EnvironmentUtil.checkAndShowGrantDialog(activity, null);
     }
 
     private static long checkDuplicateTimeStamp = 0L;
@@ -299,17 +296,42 @@ public class Global {
             long total = 0L;
             boolean canCallImport = false;
             int checkFailures = 0;
+            Set<String> approvedTrees = Collections.emptySet();
 
             @Override
-            public void onTotalLengthChecked(long total) {
+            public void onPreflightReady(long total, @NonNull Set<String> trees) {
+                if (!dialog_duplication_wait.isShowing()) return;
+                approvedTrees = trees;
                 this.total = total;
                 canCallImport = true;
                 dialog_duplication_wait.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
             }
 
             @Override
+            public void onRestoreBlocked(@NonNull List<String> reasons) {
+                if (!dialog_duplication_wait.isShowing()) return;
+                dialog_duplication_wait.dismiss();
+                if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
+                StringBuilder message = new StringBuilder(activity.getString(R.string.data_obb_restore_blocked));
+                for (int i = 0; i < Math.min(20, reasons.size()); i++) message.append("\n\n").append(reasons.get(i));
+                if (reasons.size() > 20) message.append("\n…");
+                ArrayList<ImportItem> apkOnly = new ArrayList<>();
+                for (ImportItem item : importItems) {
+                    if (item.importApk) apkOnly.add(new ImportItem(item, false, false, true));
+                }
+                AlertDialog.Builder warning = new AlertDialog.Builder(activity)
+                        .setTitle(R.string.data_obb_restore_blocked_title)
+                        .setMessage(message)
+                        .setNegativeButton(R.string.dialog_button_cancel, null);
+                if (!apkOnly.isEmpty()) warning.setPositiveButton(R.string.data_obb_restore_apk_only,
+                        (dialog, which) -> showCheckingDuplicationDialogAndStartImporting(activity, apkOnly, callback));
+                warning.show();
+            }
+
+            @Override
             public void onCheckingFinished(@NonNull List<String> duplication_infos, boolean skipped) {
-                if (!canCallImport) return;
+                if (!canCallImport || !dialog_duplication_wait.isShowing()
+                        || activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
                 canCallImport = false;
                 dialog_duplication_wait.cancel();
                 final ImportingDialog importingDialog = new ImportingDialog(activity, total);
@@ -351,7 +373,7 @@ public class Global {
                         }
                     }
                 };
-                final ImportTask importTask = new ImportTask(activity, importItems, importTaskCallback);
+                final ImportTask importTask = new ImportTask(activity, importItems, approvedTrees, importTaskCallback);
                 importingDialog.setButton(AlertDialog.BUTTON_NEGATIVE, activity.getResources().getString(R.string.word_stop), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
@@ -424,12 +446,12 @@ public class Global {
         dialog_duplication_wait.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                infoTask.setInterrupted();
                 final long current = System.currentTimeMillis();
                 if (current - checkDuplicateTimeStamp > 3000L) {
                     checkDuplicateTimeStamp = current;
                     ToastManager.showToast(activity, activity.getResources().getString(R.string.toast_import_check_duplication_continue), Toast.LENGTH_SHORT);
                 } else {
+                    infoTask.setInterrupted();
                     getImportLengthAndDuplicateInfoCallback.onCheckingFinished(new ArrayList<String>(), true);
                 }
             }

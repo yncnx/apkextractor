@@ -6,7 +6,6 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -41,11 +40,11 @@ import com.github.ghmxr.apkextractor.ui.LibraryView;
 import com.github.ghmxr.apkextractor.ui.PackageImportingPermissionDialog;
 import com.github.ghmxr.apkextractor.ui.SignatureView;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
-import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
-import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
+import com.github.ghmxr.apkextractor.utils.DataObbAccess;
 import com.github.ghmxr.apkextractor.utils.PackageTransfer;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.github.ghmxr.apkextractor.utils.ZipFileUtil;
+import com.github.ghmxr.apkextractor.utils.ZipRestorePath;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.snackbar.Snackbar;
 
@@ -53,11 +52,14 @@ import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 
 public class PackageDetailActivity extends BaseActivity implements View.OnClickListener {
 
     private ImportItem importItem;
-    private Uri deferredTreeGrant;
+    private static final int REQUEST_RESTORE_TREE = 32;
+    private static final String KEY_RESTORE_TREE = "restore_tree_request";
+    private String pendingTree;
     public static final String EXTRA_IMPORT_ITEM_PATH = "import_item_path";
     private CheckBox cb_data, cb_obb, cb_apk;
     private PackageImportingPermissionDialog dialog;
@@ -68,6 +70,7 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
     @Override
     protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
+        if (bundle != null) pendingTree = bundle.getString(KEY_RESTORE_TREE);
         if (opensExternalPackage()) {
             Intent request = getIntent();
             new Thread(() -> {
@@ -79,11 +82,6 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
                         HashTask.clearResultCacheOfPath(source.getPath());
                         showPackageDetails();
                         refreshDataObbPermissionElements();
-                        if (deferredTreeGrant != null) {
-                            Uri tree = deferredTreeGrant;
-                            deferredTreeGrant = null;
-                            handleTreeGrant(tree);
-                        }
                     });
                 } catch (IOException | RuntimeException e) {
                     runOnUiThread(() -> {
@@ -288,6 +286,7 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
                                 cb_data.setText("data:" + Formatter.formatFileSize(PackageDetailActivity.this, data_final));
                                 cb_obb.setText("obb:" + Formatter.formatFileSize(PackageDetailActivity.this, obb_final));
                                 cb_apk.setText("apk:" + Formatter.formatFileSize(PackageDetailActivity.this, apk_final));
+                                refreshDataObbPermissionElements();
                             }
                         });
                     } catch (final Exception e) {
@@ -304,7 +303,7 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
                     }
                 }
             }).start();
-            if (Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
+            if (usesSafForRestore()) {
                 cb_data.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
                     @Override
                     public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
@@ -318,7 +317,6 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
                     }
                 });
             }
-            EnvironmentUtil.checkAndShowGrantDialog(this, null);
         }
 
     }
@@ -476,10 +474,15 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
             }
             break;
             case R.id.package_detail_permission_area: {
+                ZipFileUtil.ZipFileInfo info = importItem.getZipFileInfo();
+                if (info == null || !usesSafForRestore()) return;
                 if (dialog != null && dialog.isShowing()) {
                     dialog.cancel();
                 }
-                dialog = new PackageImportingPermissionDialog(this, importItem.getZipFileInfo());
+                dialog = new PackageImportingPermissionDialog(this, info, tree -> {
+                    pendingTree = tree;
+                    if (!DataObbAccess.requestTree(this, REQUEST_RESTORE_TREE, tree, true)) pendingTree = null;
+                });
                 dialog.show();
             }
             break;
@@ -487,40 +490,19 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, @Nullable final Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != 0 || resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        if (importItem == null) {
-            // 重建期间，授权结果可能先于外部文件验证返回。
-            if (opensExternalPackage()) deferredTreeGrant = data.getData();
-            return;
-        }
-        handleTreeGrant(data.getData());
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingTree != null) outState.putString(KEY_RESTORE_TREE, pendingTree);
     }
 
-    private void handleTreeGrant(@NonNull final Uri uri) {
-        boolean matched = false;
-        String path = uri.getPath();
-        if (path == null) return;
-        final String uriString = path.toLowerCase();
-        final ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo();
-        if (zipFileInfo != null) for (String s : zipFileInfo.getResolvedPackageNames()) {
-            if (uriString.endsWith(s.toLowerCase())) {
-                matched = true;
-                break;
-            }
-        }
-        if (matched) {
-            takePersistPermission(uri);
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_RESTORE_TREE || pendingTree == null) return;
+        String expected = pendingTree;
+        pendingTree = null;
+        if (DataObbAccess.acceptResult(this, resultCode, data, expected, true)) {
             refreshDataObbPermissionElements();
-        } else {
-            showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_warn, new Runnable() {
-                @Override
-                public void run() {
-                    takePersistPermission(uri);
-                    refreshDataObbPermissionElements();
-                }
-            });
         }
     }
 
@@ -537,40 +519,20 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
         return super.onOptionsItemSelected(item);
     }
 
-    private void takePersistPermission(Uri uri) {
-        if (Build.VERSION.SDK_INT >= 19) {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        }
+    private boolean usesSafForRestore() {
+        return Build.VERSION.SDK_INT >= 21 && !DataObbAccess.usesLegacyStorage(this);
     }
 
     private void refreshDataObbPermissionElements() {
-        if (Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
+        if (importItem == null || importItem.getImportType() != ImportItem.ImportType.ZIP || !canShowPackage()) return;
+        if (usesSafForRestore()) {
             refreshDataObbIndicator();
             refreshDataObbAttention();
-            if (dialog != null && dialog.isShowing()) {
-                dialog.updatePermissionDisplays();
-            }
+            if (dialog != null && dialog.isShowing()) dialog.updatePermissionDisplays();
+        } else {
+            findViewById(R.id.package_detail_permission_area).setVisibility(View.GONE);
+            installAttArea.setVisibility(View.GONE);
         }
-    }
-
-    private void showAttentionDialog(int titleResId, int contentMessageId, final Runnable action_confirm) {
-        new AlertDialog.Builder(PackageDetailActivity.this).setTitle(getResources().getString(titleResId))
-                .setMessage(getResources().getString(contentMessageId))
-                .setPositiveButton(getResources().getString(R.string.action_confirm), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (action_confirm != null) {
-                            action_confirm.run();
-                        }
-                    }
-                })
-                .setNegativeButton(getResources().getString(R.string.action_cancel), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-
-                    }
-                })
-                .show();
     }
 
     private void checkHeightAndFinish() {
@@ -595,48 +557,39 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
         }
     }
 
-    @SuppressLint("SetTextI18n")
     private void refreshDataObbIndicator() {
         ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo();
         if (zipFileInfo == null) return;
-        if (zipFileInfo.getResolvedPackageNames().isEmpty()) {
+        List<String> dataPackages = zipFileInfo.getResolvedPackageNames(ZipRestorePath.Kind.DATA);
+        List<String> obbPackages = zipFileInfo.getResolvedPackageNames(ZipRestorePath.Kind.OBB);
+        if (dataPackages.isEmpty() && obbPackages.isEmpty()) {
             findViewById(R.id.package_detail_permission_area).setVisibility(View.GONE);
             return;
         }
-        boolean data = true, obb = true;
-        for (String packageName : zipFileInfo.getResolvedPackageNames()) {
-            if (!DocumentFileUtil.canRWDataDocumentFileOf(packageName)) {
-                data = false;
-            }
-            if (!DocumentFileUtil.canRWObbDocumentFileOf(packageName)) {
-                obb = false;
-            }
-        }
-
+        boolean data = hasRestoreGrants(dataPackages, true);
+        boolean obb = hasRestoreGrants(obbPackages, false);
         findViewById(R.id.package_detail_permission_area).setVisibility(View.VISIBLE);
-
-        ImageView iconData = findViewById(R.id.pDataDot);
-        ImageView iconObb = findViewById(R.id.pObbDot);
-        TextView tvData = findViewById(R.id.pDataTv);
-        TextView tvObb = findViewById(R.id.pObbTv);
-
-        if (data) {
-            iconData.setImageResource(R.drawable.shape_green_dot);
-            tvData.setText("Data(" + getResources().getString(R.string.permission_granted) + ")");
-        } else {
-            iconData.setImageResource(R.drawable.shape_red_dot);
-            tvData.setText("Data(" + getResources().getString(R.string.permission_denied) + ")");
-        }
-
-        if (obb) {
-            iconObb.setImageResource(R.drawable.shape_green_dot);
-            tvObb.setText("Obb(" + getResources().getString(R.string.permission_granted) + ")");
-        } else {
-            iconObb.setImageResource(R.drawable.shape_red_dot);
-            tvObb.setText("Obb(" + getResources().getString(R.string.permission_denied) + ")");
-        }
+        showGrantIndicator(R.id.pDataDot, R.id.pDataTv, "Data", !dataPackages.isEmpty(), data);
+        showGrantIndicator(R.id.pObbDot, R.id.pObbTv, "OBB", !obbPackages.isEmpty(), obb);
         grant_data = data;
         grant_obb = obb;
+    }
+
+    private boolean hasRestoreGrants(List<String> packages, boolean data) {
+        for (String name : packages) {
+            if (!DataObbAccess.hasGrant(this, DataObbAccess.restoreTreeId(data, name), true)) return false;
+        }
+        return true;
+    }
+
+    @SuppressLint("SetTextI18n")
+    private void showGrantIndicator(int iconId, int textId, String label, boolean present, boolean granted) {
+        ImageView icon = findViewById(iconId);
+        TextView text = findViewById(textId);
+        icon.setVisibility(present ? View.VISIBLE : View.GONE);
+        text.setVisibility(present ? View.VISIBLE : View.GONE);
+        icon.setImageResource(granted ? R.drawable.shape_green_dot : R.drawable.shape_red_dot);
+        text.setText(label + "(" + getString(granted ? R.string.permission_granted : R.string.permission_denied) + ")");
     }
 
     private void refreshDataObbAttention() {

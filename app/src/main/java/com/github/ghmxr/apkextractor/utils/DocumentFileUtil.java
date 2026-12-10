@@ -9,8 +9,6 @@ import androidx.annotation.Nullable;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.github.ghmxr.apkextractor.Constants;
-import com.github.ghmxr.apkextractor.Global;
-import com.github.ghmxr.apkextractor.MyApplication;
 import com.github.ghmxr.apkextractor.R;
 
 public class DocumentFileUtil {
@@ -107,95 +105,5 @@ public class DocumentFileUtil {
     public static String getDisplayPathForDataObbDocumentFile(DocumentFile documentFile) {
         final String uriPath = documentFile.getUri().getPath();
         return StorageUtil.getMainExternalStoragePath() + "/" + uriPath.substring(uriPath.lastIndexOf(":") + 1);
-    }
-
-    public static boolean canReadDataPathByDocumentFile() {
-        try {
-            return getDataDocumentFile().canRead();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return false;
-    }
-
-    public static boolean canWriteDataPathByDocumentFile() {
-        try {
-            return getDataDocumentFile().canWrite();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return false;
-    }
-
-    public static boolean canReadObbPathByDocumentFile() {
-        try {
-            return getObbDocumentFile().canRead();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return false;
-    }
-
-    public static boolean canWriteObbPathByDocumentFile() {
-        try {
-            return getObbDocumentFile().canWrite();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return false;
-    }
-
-    private static volatile DocumentFile dataDocumentFile;
-
-    public static DocumentFile getDataDocumentFile() {
-        if (dataDocumentFile == null) {
-            synchronized (DocumentFileUtil.class) {
-                if (dataDocumentFile == null) {
-                    dataDocumentFile = DocumentFile.fromTreeUri(MyApplication.getApplication(), Uri.parse(Global.URI_DATA));
-                }
-            }
-        }
-        return dataDocumentFile;
-    }
-
-    private static volatile DocumentFile obbDocumentFile;
-
-    public static DocumentFile getObbDocumentFile() {
-        if (obbDocumentFile == null) {
-            synchronized (DocumentFileUtil.class) {
-                if (obbDocumentFile == null) {
-                    obbDocumentFile = DocumentFile.fromTreeUri(MyApplication.getApplication(), Uri.parse(Global.URI_OBB));
-                }
-            }
-        }
-        return obbDocumentFile;
-    }
-
-    public static boolean canRWDataDocumentFileOf(String packageName) {
-        try {
-            DocumentFile documentFile = getDataDocumentFileOf(packageName);
-            return documentFile.canRead() && documentFile.canWrite();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return false;
-    }
-
-    public static boolean canRWObbDocumentFileOf(String packageName) {
-        try {
-            DocumentFile documentFile = getObbDocumentFileOf(packageName);
-            return documentFile.canRead() && documentFile.canWrite();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        return false;
-    }
-
-    public static DocumentFile getDataDocumentFileOf(String packageName) throws Exception {
-        return DocumentFile.fromTreeUri(MyApplication.getApplication(), Uri.parse(Global.URI_DATA + "%2F" + packageName));
-    }
-
-    public static DocumentFile getObbDocumentFileOf(String packageName) throws Exception {
-        return DocumentFile.fromTreeUri(MyApplication.getApplication(), Uri.parse(Global.URI_OBB + "%2F" + packageName));
     }
 }

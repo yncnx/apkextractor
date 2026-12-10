@@ -75,7 +75,7 @@
     <string name="activity_detail_grant_data_introduction">即将开始授权此应用的data目录，请在系统文件管理器界面中确认目录“Android/data/%s”并点击“使用此文件夹”</string>
     <string name="activity_detail_grant_obb_introduction">即将开始授权此应用的obb目录，请在系统文件管理器界面中确认目录“Android/obb/%s”并点击“使用此文件夹”</string>
     <string name="activity_detail_install_attention">请使用系统默认软件包安装程序进行安装</string>
-    <string name="activity_detail_permission_create_folder_attention">授权时对于不存在的data或obb路径需要手动创建</string>
+    <string name="activity_detail_permission_create_folder_attention">请选择对应的 Data/OBB 目录。若系统不显示目标目录或不允许选择，请返回并仅处理 APK。</string>
 
     <string name="activity_detail_signature_head">签名信息</string>
     <string name="activity_detail_signature_issuer">证书发行者</string>
@@ -130,15 +130,12 @@
     <string name="dialog_grant_no_need">当前Android版本无需使用此方式来访问data或者obb，如果能够正常查看data/obb大小或者导入data/obb数据无需此操作，是否继续？</string>
     <string name="dialog_grant_attention_data">即将开始授权data目录读写权限，请在打开的系统文件管理器检查是否为“根存储/Android/data”目录并点击“使用此文件夹”来授权</string>
     <string name="dialog_grant_attention_obb">即将开始授权obb目录读写权限，请在打开的系统文件管理器检查是否为“根存储/Android/obb”目录并点击“使用此文件夹”来授权</string>
-    <string name="dialog_grant_warn">可能没有选择到正确的data/obb目录下，是否继续？</string>
-    <string name="dialog_grant_toast_data">检查当前data路径并点击“使用此文件夹”</string>
-    <string name="dialog_grant_toast_obb">检查当前obb路径并点击“使用此文件夹”</string>
-    <string name="dialog_grant_higher_api">Android 13 及以上版本需要单独对应用进行data和obb授权，此页面设置可能无效。</string>
+    <string name="dialog_grant_higher_api">Android 13 及以上请在应用或安装包详情中按包授权 Data/OBB。系统可能隐藏这些目录；此时仍可单独处理 APK。</string>
     <string name="permission_granted">已授权</string>
     <string name="permission_denied">未授权</string>
     <string name="dialog_grant_first_use">当前未获取到访问data或obb数据的权限，是否跳转至授权页？</string>
     <string name="dialog_pack_permission_title">路径授权</string>
-    <string name="package_detail_install_permission_att">包含未授权的内容，请检查权限</string>
+    <string name="package_detail_install_permission_att">所选 Data/OBB 需要有效的读写授权；若无法授权，可只勾选 APK。</string>
 
     <string name="activity_folder_selector_title">选择路径</string>
     <string name="activity_folder_selector_select_storage">选择存储</string>
@@ -213,7 +210,7 @@
 
     <string name="dialog_import_data_obb_title">导入压缩包</string>
     <string name="dialog_import_data_obb_att">发现压缩包中存在下列数据，勾选Data或Obb将会解压至主存储/Android/data或者/Android/obb，APK将会解压至导出路径</string>
-    <string name="dialog_import_data_obb_att2">发现压缩包中存在下列数据，勾选Data或Obb会将数据解压至主存储/Android/data或者/Android/obb，未授权的data或obb路径可能会出现异常，APK将会解压至导出路径</string>
+    <string name="dialog_import_data_obb_att2">恢复 Data/OBB 前会检查所选包的目录授权。请在安装包详情中授权；若系统不允许选择目录，可仅勾选 APK。</string>
 
     <string name="dialog_button_confirm">确定</string>
     <string name="dialog_button_cancel">取消</string>
@@ -448,4 +445,18 @@
     <string name="split_install_reason_storage">存储空间不足</string>
     <string name="split_restore_multiple_apks">已恢复 %1$d 个独立 APK，未自动安装。请在导入页逐个打开并安装。</string>
     <string name="split_install_reason_modified">安装包在提交前被修改</string>
+    <string name="data_obb_tree_unavailable">系统未提供可用的目录，或已授权的目录无法访问。若文件选择器隐藏此路径，这台设备不能通过该方式访问它。</string>
+    <string name="data_obb_grant_missing">没有持久授权，或授权已被撤回。请重新选择目标目录。</string>
+    <string name="data_obb_grant_incomplete">授权模式不足。导出需要读取权限，恢复需要读写权限。</string>
+    <string name="data_obb_picker_hint">请选择 %1$s 并点击“使用此文件夹”。如果系统不显示该目录或禁用按钮，可取消并仅处理 APK。</string>
+    <string name="data_obb_picker_cancelled">已取消选择，或系统未授予权限。</string>
+    <string name="data_obb_wrong_tree">所选目录不是此次请求的主存储目录，未保存授权。</string>
+    <string name="data_obb_grant_not_saved">系统未保存有效的持久授权。</string>
+    <string name="data_obb_unverified_archive">无法确认归档中所选的 Data/OBB：%1$s</string>
+    <string name="data_obb_unverified_target">此恢复目标未通过授权预检：%1$s</string>
+    <string name="data_obb_restore_blocked">所选 Data/OBB 无法恢复。本次尚未写入任何文件。可返回授权，或仅恢复已选的 APK。</string>
+    <string name="data_obb_restore_blocked_title">无法恢复所选数据</string>
+    <string name="data_obb_restore_apk_only">仅恢复 APK</string>
+    <string name="data_obb_each_package">需逐包授权</string>
+    <string name="data_obb_regrant">重新授权</string>
 </resources>

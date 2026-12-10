@@ -71,7 +71,7 @@
     <string name="activity_detail_grant_data_introduction">Starting to authorize the data directory for this application, please confirm the directory Android/data/%s in the system file manager and click Use this folder </string>
     <string name="activity_detail_grant_obb_introduction">Starting to authorize the obb directory for this application, please confirm the directory Android/obb/%s in the system file manager and click Use this folder </string>
     <string name="activity_detail_install_attention">Select system default package installer to install</string>
-    <string name="activity_detail_permission_create_folder_attention">Need to create the data or obb path manually if it not exists</string>
+    <string name="activity_detail_permission_create_folder_attention">Select the corresponding Data/OBB folder. If Android hides the target folder or does not allow selection, go back and process only the APK.</string>
 
     <string name="activity_detail_native_library">Native Libraries</string>
 
@@ -108,14 +108,11 @@
 
     <string name="dialog_grant_attention_data">Will start granting reading/writing data permission, please check if the current path of the system file-managing app is "StorageRoot/Android/data" and click "confirm"</string>
     <string name="dialog_grant_attention_obb">Will start granting reading/writing obb permission, please check if the current path of the system file-managing app is "StorageRoot/Android/obb" and click "confirm"</string>
-    <string name="dialog_grant_warn">You might selected a wrong path of data/obb, continue?</string>
-    <string name="dialog_grant_toast_data">Check the current data path and click "use this folder"</string>
-    <string name="dialog_grant_toast_obb">Check the current obb path and click "use this folder"</string>
     <string name="dialog_grant_no_need">It is no need to do this operation for the current version of Android, if you can normally see the size of data and obb of an app and importing data and obb, continue?</string>
     <string name="dialog_grant_first_use">It has no permission to use data or obb path, jump to grant page?</string>
-    <string name="dialog_grant_higher_api">Android 13 or newer versions require separate data and obb authorization for the application, and settings of this page may not be valid.</string>
+    <string name="dialog_grant_higher_api">On Android 13 or later, grant Data/OBB access per app from the app or archive details. If Android hides these folders, you can still process APKs separately.</string>
     <string name="dialog_pack_permission_title">Path permissions</string>
-    <string name="package_detail_install_permission_att">Contains unauthorized contents, please check the permissions</string>
+    <string name="package_detail_install_permission_att">The selected Data/OBB needs valid read and write access. If access is unavailable, select only APK.</string>
 
     <string name="permission_granted">granted</string>
     <string name="permission_denied">denied</string>
@@ -198,8 +195,7 @@
     <string name="dialog_import_data_obb_att">The listed bellow are found in this(those) compressed file(s), check data or obb and then will decompress them
     to the main storage with the path of /android/data or /android/obb, check apk will decompress it to the exporting path</string>
 
-    <string name="dialog_import_data_obb_att2">The listed bellow are found in this(those) compressed file(s), check data or obb and then will decompress them
-    to the main storage with the path of /android/data or /android/obb. Unauthorized data or obb paths may encounter exceptions. Check apk will decompress it to the exporting path</string>
+    <string name="dialog_import_data_obb_att2">Restore checks folder grants for the selected apps. Grant access from the archive details. If Android does not allow the folder, select only APK.</string>
 
     <string name="dialog_button_confirm">Confirm</string>
     <string name="dialog_button_cancel">Cancel</string>
@@ -445,4 +441,18 @@
     <string name="split_install_reason_storage">not enough storage</string>
     <string name="split_restore_multiple_apks">%1$d independent APKs were restored and none was installed automatically. Open each one on the import page to install it.</string>
     <string name="split_install_reason_modified">the package changed before it was submitted</string>
+    <string name="data_obb_tree_unavailable">The system did not provide an accessible folder, or a granted folder can no longer be accessed. If the picker hides this path, the device does not allow this method of access.</string>
+    <string name="data_obb_grant_missing">There is no persistent grant, or it was revoked. Select the target folder again.</string>
+    <string name="data_obb_grant_incomplete">Insufficient access. Export needs read access; restore needs read and write access.</string>
+    <string name="data_obb_picker_hint">Select %1$s and tap Use this folder. If Android hides the folder or disables the button, cancel and process only the APK.</string>
+    <string name="data_obb_picker_cancelled">Selection was cancelled or the system did not grant access.</string>
+    <string name="data_obb_wrong_tree">The selected folder is not the requested folder on primary storage. The grant was not saved.</string>
+    <string name="data_obb_grant_not_saved">The system did not save a valid persistent grant.</string>
+    <string name="data_obb_unverified_archive">Could not verify the selected Data/OBB entries in %1$s</string>
+    <string name="data_obb_unverified_target">This restore target did not pass the permission check: %1$s</string>
+    <string name="data_obb_restore_blocked">The selected Data/OBB cannot be restored. No files have been written. Go back to grant access, or restore only the selected APKs.</string>
+    <string name="data_obb_restore_blocked_title">Cannot restore the selected data</string>
+    <string name="data_obb_restore_apk_only">Restore APK only</string>
+    <string name="data_obb_each_package">Grant per app</string>
+    <string name="data_obb_regrant">Grant again</string>
 </resources>

@@ -42,7 +42,7 @@ import com.github.ghmxr.apkextractor.ui.AssemblyView;
 import com.github.ghmxr.apkextractor.ui.LibraryView;
 import com.github.ghmxr.apkextractor.ui.SignatureView;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
-import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
+import com.github.ghmxr.apkextractor.utils.DataObbAccess;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -55,6 +55,8 @@ import java.util.List;
 import java.util.Map;
 
 public class AppDetailActivity extends BaseActivity implements View.OnClickListener {
+    private static final int REQUEST_DATA_TREE = 30;
+    private static final int REQUEST_OBB_TREE = 31;
     private AppItem appItem;
     private CheckBox cb_data, cb_obb;
     private final BroadcastReceiver uninstall_receiver = new BroadcastReceiver() {
@@ -271,22 +273,24 @@ public class AppDetailActivity extends BaseActivity implements View.OnClickListe
                 cb_obb.setEnabled(dataObbSizeInfo.obb != GetDataObbTask.DataObbSizeInfo.ABSENT);
                 findViewById(R.id.app_detail_export_checkboxes).setVisibility(View.VISIBLE);
                 if (Build.VERSION.SDK_INT >= Global.USE_STANDALONE_DOCUMENT_FILE_PERMISSION) {
-                    if (!DocumentFileUtil.canRWDataDocumentFileOf(appItem.getPackageName())) {
+                    if (!DataObbAccess.hasGrant(AppDetailActivity.this, DataObbAccess.restoreTreeId(true, appItem.getPackageName()), false)) {
                         wrapGrantView(findViewById(R.id.app_detail_export_data_grant), cb_data, getResources().getString(R.string.word_attention), String.format(getResources().getString(R.string.activity_detail_grant_data_introduction), appItem.getPackageName()), new Runnable() {
                             @Override
                             public void run() {
-                                EnvironmentUtil.jump2DataPathOfPackageName(AppDetailActivity.this, 0, appItem.getPackageName());
+                                DataObbAccess.requestTree(AppDetailActivity.this, REQUEST_DATA_TREE,
+                                        DataObbAccess.restoreTreeId(true, appItem.getPackageName()), false);
                             }
                         });
                     } else {
                         cb_data.setVisibility(View.VISIBLE);
                         findViewById(R.id.app_detail_export_data_grant).setVisibility(View.GONE);
                     }
-                    if (!DocumentFileUtil.canRWObbDocumentFileOf(appItem.getPackageName())) {
+                    if (!DataObbAccess.hasGrant(AppDetailActivity.this, DataObbAccess.restoreTreeId(false, appItem.getPackageName()), false)) {
                         wrapGrantView(findViewById(R.id.app_detail_export_obb_grant), cb_obb, getResources().getString(R.string.word_attention), String.format(getResources().getString(R.string.activity_detail_grant_obb_introduction), appItem.getPackageName()), new Runnable() {
                             @Override
                             public void run() {
-                                EnvironmentUtil.jump2ObbPathOfPackageName(AppDetailActivity.this, 0, appItem.getPackageName());
+                                DataObbAccess.requestTree(AppDetailActivity.this, REQUEST_OBB_TREE,
+                                        DataObbAccess.restoreTreeId(false, appItem.getPackageName()), false);
                             }
                         });
                     } else {
@@ -434,21 +438,11 @@ public class AppDetailActivity extends BaseActivity implements View.OnClickListe
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable final Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 0 && resultCode == RESULT_OK) {
-            if (data != null && data.getData() != null) {
-                if (data.getData().getPath().toLowerCase().endsWith(appItem.getPackageName())) {
-                    takePersistPermission(data.getData());
-                    getDataObbSizeAndFillView();
-                } else {
-                    showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_warn, new Runnable() {
-                        @Override
-                        public void run() {
-                            takePersistPermission(data.getData());
-                            getDataObbSizeAndFillView();
-                        }
-                    });
-                }
-            }
+        if (appItem == null || (requestCode != REQUEST_DATA_TREE && requestCode != REQUEST_OBB_TREE)) return;
+        String tree = DataObbAccess.restoreTreeId(requestCode == REQUEST_DATA_TREE, appItem.getPackageName());
+        if (DataObbAccess.acceptResult(this, resultCode, data, tree, false)) {
+            GetDataObbTask.removeDataObbSizeCache(appItem.getPackageName());
+            getDataObbSizeAndFillView();
         }
     }
 
@@ -462,14 +456,7 @@ public class AppDetailActivity extends BaseActivity implements View.OnClickListe
         }
     }
 
-    private void takePersistPermission(Uri uri) {
-        if (Build.VERSION.SDK_INT >= 19) {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            GetDataObbTask.removeDataObbSizeCache(appItem.getPackageName());
-        }
-    }
-
-    private void wrapGrantView(View v1, View v2, final String title, final String message, final Runnable confirmAction) {
+    private void wrapGrantView(View v1, CheckBox v2, final String title, final String message, final Runnable confirmAction) {
         v1.setVisibility(View.VISIBLE);
         v1.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -477,6 +464,7 @@ public class AppDetailActivity extends BaseActivity implements View.OnClickListe
                 showGrantDialog(title, message, confirmAction);
             }
         });
+        v2.setChecked(false);
         v2.setVisibility(View.GONE);
     }
 
@@ -505,26 +493,6 @@ public class AppDetailActivity extends BaseActivity implements View.OnClickListe
                 ToastManager.showToast(AppDetailActivity.this, getResources().getString(R.string.snack_bar_clipboard), Toast.LENGTH_SHORT);
             }
         });
-    }
-
-    private void showAttentionDialog(int titleResId, int contentMessageId, final Runnable action_confirm) {
-        new AlertDialog.Builder(AppDetailActivity.this).setTitle(getResources().getString(titleResId))
-                .setMessage(getResources().getString(contentMessageId))
-                .setPositiveButton(getResources().getString(R.string.action_confirm), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        if (action_confirm != null) {
-                            action_confirm.run();
-                        }
-                    }
-                })
-                .setNegativeButton(getResources().getString(R.string.action_cancel), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-
-                    }
-                })
-                .show();
     }
 
     /**
