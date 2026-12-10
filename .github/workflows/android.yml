@@ -1,0 +1,129 @@
+name: 安卓构建与发布
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 构建通用 APK 并运行单测
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 安装 Android SDK 32 和构建工具
+        shell: bash
+        run: bash .github/scripts/setup-android-sdk.sh 'platforms;android-32'
+
+      - name: 校验并安装 Gradle 7.2
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/gradle-7.2-bin.zip"
+          curl --fail --location --silent --show-error --retry 3 --connect-timeout 15 --max-time 180 \
+            https://services.gradle.org/distributions/gradle-7.2-bin.zip -o "$archive"
+          printf '%s  %s\n' f581709a9c35e9cb92e16f585d2c4bc99b2b1a5f85d2badbd3dc6bff59e1e6dd "$archive" | sha256sum -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+
+      - name: 运行单测并构建
+        shell: bash
+        run: |
+          export JAVA_HOME="${JAVA_HOME_11_X64:?需要 Runner 提供 JDK 11}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          tasks=(:app:testDebugUnitTest :app:assembleDebug)
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            tasks+=(:app:assembleRelease)
+          fi
+          "$RUNNER_TEMP/gradle-7.2/bin/gradle" --no-daemon --console=plain "${tasks[@]}"
+
+      - name: 验签调试 APK
+        shell: bash
+        run: |
+          export JAVA_HOME="${JAVA_HOME_11_X64:?需要 Runner 提供 JDK 11}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/build-tools/30.0.3/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+
+      - name: 上传可安装的调试包
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-kit-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 暂存待签名的 Release APK
+        if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'yncnx/apkextractor'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-kit-release-input
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: 签名并发布中文 Release
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'yncnx/apkextractor'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: apk-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 校验版本标签和中文说明
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git merge-base --is-ancestor HEAD refs/remotes/origin/master
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+
+      - name: 下载同次构建的待签名 APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-kit-release-input
+          path: ${{ runner.temp }}/release-input
+
+      - name: 安装 Android 构建工具
+        shell: bash
+        run: bash .github/scripts/setup-android-sdk.sh
+
+      - name: 签名、验签及生成校验文件
+        env:
+          APK_RELEASE_KEYSTORE_B64: ${{ secrets.APK_RELEASE_KEYSTORE_B64 }}
+          APK_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.APK_RELEASE_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          export JAVA_HOME="${JAVA_HOME_11_X64:?需要 Runner 提供 JDK 11}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash .github/scripts/sign-apk.sh
+
+      - name: 上传资产后发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          refs=$(git ls-remote --exit-code origin "$GITHUB_REF" "${GITHUB_REF}^{}")
+          tagged_commit=''
+          while read -r object ref; do
+            if [[ "$ref" == "${GITHUB_REF}^{}" ]]; then tagged_commit=$object; break; fi
+            if [[ "$ref" == "$GITHUB_REF" ]]; then tagged_commit=$object; fi
+          done <<< "$refs"
+          [[ "$tagged_commit" == "$(git rev-parse HEAD)" ]]
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "APK Kit $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
+            "$RUNNER_TEMP/release-output/APK-Kit-$GITHUB_REF_NAME.apk" "$RUNNER_TEMP/release-output/SHA256SUMS.txt"
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft=false

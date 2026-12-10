@@ -5,15 +5,18 @@ plugins {
 android {
     compileSdkVersion 32
     defaultConfig {
-        applicationId "com.github.ghmxr.apkextractor"
+        applicationId "io.github.yncnx.apkextractor"
         minSdkVersion 14
         //noinspection ExpiredTargetSdkVersion
         targetSdkVersion 29
-        versionCode 16
-        versionName "Build 16"
+        versionCode 17
+        versionName "0.1.0"
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

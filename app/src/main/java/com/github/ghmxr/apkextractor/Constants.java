@@ -186,10 +186,10 @@ public class Constants {
 
     public static final String PREFERENCE_FILENAME_FONT_DEFAULT = FONT_APP_PACKAGE_NAME + "-" + FONT_APP_VERSIONCODE;
 
-    public static final String ACTION_REFRESH_APP_LIST = "com.github.ghmxr.apkextractor.refresh_applist";
-    public static final String ACTION_REFRESH_IMPORT_ITEMS_LIST = "com.github.ghmxr.apkextractor.refresh_import_items_list";
-    public static final String ACTION_REFRESH_AVAILIBLE_STORAGE = "com.github.ghmxr.apkextractor.refresh_storage";
-    public static final String ACTION_REFILL_IMPORT_LIST = "com.github.ghmxr.apkextractor.refill_import_list";
+    public static final String ACTION_REFRESH_APP_LIST = BuildConfig.APPLICATION_ID + ".refresh_applist";
+    public static final String ACTION_REFRESH_IMPORT_ITEMS_LIST = BuildConfig.APPLICATION_ID + ".refresh_import_items_list";
+    public static final String ACTION_REFRESH_AVAILIBLE_STORAGE = BuildConfig.APPLICATION_ID + ".refresh_storage";
+    public static final String ACTION_REFILL_IMPORT_LIST = BuildConfig.APPLICATION_ID + ".refill_import_list";
 
     /**
      * 绑定的端口号，1024~65535之间，int值

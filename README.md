@@ -57,3 +57,9 @@ Other features:
 	<img src="https://github.com/ghmxr/apkextractor/raw/master/preview/apkextractor_3.png" alt="avator" title="" width="200"/>
 	<img src="https://github.com/ghmxr/apkextractor/raw/master/preview/apkextractor_4.png" alt="avator" title="" width="200"/>
 </div>
+
+## Fork 的构建与发布
+
+- 推送 `master` 或在 [Actions](https://github.com/yncnx/apkextractor/actions) 手动运行「安卓构建与发布」时，运行单测并上传一个通用 Debug APK（`apk-kit-debug`）。调试版使用独立的 `.debug` 包名；不同 Runner 生成的调试签名可能不同，不能用来覆盖正式版。
+- 正式版包名为 `io.github.yncnx.apkextractor`，可与上游版本并存，不迁移上游设置。发布新版本时递增 `app/build.gradle` 的 `versionCode`，更新 `versionName`，并为同名标签补充 `docs/releases/vX.Y.Z.md` 中文说明。确认 `master` 的构建通过后，将该提交打上 `vX.Y.Z` 标签并推送标签；工作流会构建、签名、验签，并将一个通用 APK 和 `SHA256SUMS.txt` 上传到 [Releases](https://github.com/yncnx/apkextractor/releases)。
+- 首次发布前，在 [仓库 Actions Secrets](https://github.com/yncnx/apkextractor/settings/secrets/actions) 配置 `APK_RELEASE_KEYSTORE_B64`（PKCS#12 密钥库的 Base64，别名 `apk-kit-fork`）和 `APK_RELEASE_KEYSTORE_PASSWORD`（密钥库密码）。密钥不进入仓库或构建产物；请在受控位置备份密钥库和密码，后续更新使用同一签名。缺少 Secrets 时不会发布未签名 APK。
