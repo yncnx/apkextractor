@@ -1,6 +1,7 @@
 package com.github.ghmxr.apkextractor.items;
 
 import android.content.Context;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -140,7 +141,7 @@ public class IpMessage {
             ipMessage.setAdditionalMessage(ipMsg_addtional.toString());
             return ipMessage;
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("IpMessage", "Legacy LAN operation failed");
         }
         return null;
     }

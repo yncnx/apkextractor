@@ -4,6 +4,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.text.format.Formatter;
@@ -61,7 +62,7 @@ public class FileSendActivity extends BaseActivity implements NetSendTask.NetSen
         try {
             getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("FileSendActivity", "Legacy LAN operation failed");
         }
         swipeRefreshLayout = findViewById(R.id.activity_file_send_swr);
         recyclerView = findViewById(R.id.activity_file_send_recyclerview);
@@ -101,10 +102,10 @@ public class FileSendActivity extends BaseActivity implements NetSendTask.NetSen
         try {
             netSendTask = new NetSendTask(this, this);
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("FileSendActivity", "Legacy LAN operation failed");
             new AlertDialog.Builder(this)
                     .setTitle(getResources().getString(R.string.word_error))
-                    .setMessage(getResources().getString(R.string.info_bind_port_error) + e.toString())
+                    .setMessage(getResources().getString(R.string.info_bind_port_error))
                     .setCancelable(false)
                     .setPositiveButton(getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
                         @Override
@@ -324,7 +325,7 @@ public class FileSendActivity extends BaseActivity implements NetSendTask.NetSen
         try {
             if (netSendTask != null) netSendTask.stopTask();
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("FileSendActivity", "Legacy LAN operation failed");
         }
     }
 

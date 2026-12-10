@@ -43,11 +43,13 @@ import com.github.ghmxr.apkextractor.ui.SignatureView;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
 import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
+import com.github.ghmxr.apkextractor.utils.PackageTransfer;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.github.ghmxr.apkextractor.utils.ZipFileUtil;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.snackbar.Snackbar;
 
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -55,6 +57,7 @@ import java.util.Date;
 public class PackageDetailActivity extends BaseActivity implements View.OnClickListener {
 
     private ImportItem importItem;
+    private Uri deferredTreeGrant;
     public static final String EXTRA_IMPORT_ITEM_PATH = "import_item_path";
     private CheckBox cb_data, cb_obb, cb_apk;
     private PackageImportingPermissionDialog dialog;
@@ -65,35 +68,59 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
     @Override
     protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
-        if (getIntent().getAction() != null && getIntent().getAction().equals(Intent.ACTION_VIEW)) {
-            Uri uri = getIntent().getData();
-            if (uri == null) {
-                ToastManager.showToast(this, getResources().getString(R.string.activity_package_detail_blank), Toast.LENGTH_SHORT);
-                finish();
-                return;
-            }
-            importItem = new ImportItem(FileItem.createFileItemInstance(uri));
-            if ("apk".equalsIgnoreCase(EnvironmentUtil.getFileExtensionName(importItem.getFileItem().getName()))) {
-                /*ToastManager.showToast(this, getResources().getString(R.string.activity_package_detail_apk_attention), Toast.LENGTH_SHORT);
-                finish();
-                return;*/
-            }
-            HashTask.clearResultCacheOfPath(importItem.getFileItem().getPath());
-        } else {
-            try {
-                //importItem= Global.item_list.get(getIntent().getIntExtra(EXTRA_IMPORT_ITEM_POSITION,-1));
-                importItem = Global.getImportItemByFileItemPath(Global.item_list, getIntent().getStringExtra(EXTRA_IMPORT_ITEM_PATH));
-            } catch (Exception e) {
-                e.printStackTrace();
-                ToastManager.showToast(this, getResources().getString(R.string.activity_package_detail_blank), Toast.LENGTH_SHORT);
-                finish();
-            }
-        }
-        if (importItem == null) {
-            ToastManager.showToast(this, getResources().getString(R.string.activity_package_detail_blank), Toast.LENGTH_SHORT);
-            finish();
+        if (opensExternalPackage()) {
+            Intent request = getIntent();
+            new Thread(() -> {
+                try {
+                    FileItem source = PackageTransfer.openIncoming(this, request);
+                    runOnUiThread(() -> {
+                        if (!canShowPackage()) return;
+                        importItem = new ImportItem(source);
+                        HashTask.clearResultCacheOfPath(source.getPath());
+                        showPackageDetails();
+                        refreshDataObbPermissionElements();
+                        if (deferredTreeGrant != null) {
+                            Uri tree = deferredTreeGrant;
+                            deferredTreeGrant = null;
+                            handleTreeGrant(tree);
+                        }
+                    });
+                } catch (IOException | RuntimeException e) {
+                    runOnUiThread(() -> {
+                        if (canShowPackage()) rejectPackage();
+                    });
+                }
+            }, "package-open").start();
             return;
         }
+        try {
+            String path = getIntent().getStringExtra(EXTRA_IMPORT_ITEM_PATH);
+            if (path != null) importItem = Global.getImportItemByFileItemPath(Global.item_list, path);
+        } catch (RuntimeException e) {
+            rejectPackage();
+            return;
+        }
+        if (importItem == null) {
+            rejectPackage();
+            return;
+        }
+        showPackageDetails();
+    }
+
+    protected boolean opensExternalPackage() {
+        return false;
+    }
+
+    private boolean canShowPackage() {
+        return !isFinishing() && (Build.VERSION.SDK_INT < 17 || !isDestroyed());
+    }
+
+    private void rejectPackage() {
+        ToastManager.showToast(this, getString(R.string.activity_package_detail_blank), Toast.LENGTH_SHORT);
+        finish();
+    }
+
+    private void showPackageDetails() {
         setContentView(R.layout.activity_package_detail);
         Toolbar toolbar = findViewById(R.id.toolbar_package_detail);
         setSupportActionBar(toolbar);
@@ -299,7 +326,7 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
     @Override
     protected void onResume() {
         super.onResume();
-        refreshDataObbPermissionElements();
+        if (importItem != null) refreshDataObbPermissionElements();
     }
 
     @Override
@@ -309,23 +336,7 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
                 break;
             case R.id.package_detail_install_area: {
                 if (importItem.getImportType() == ImportItem.ImportType.APK) {
-                    try {
-                        Intent intent = new Intent(Intent.ACTION_VIEW);
-                        if (Build.VERSION.SDK_INT <= 23) {
-                            if (importItem.getFileItem().isFileInstance())
-                                intent.setDataAndType(importItem.getUriFromFile(), "application/vnd.android.package-archive");
-                            else
-                                intent.setDataAndType(importItem.getUri(), "application/vnd.android.package-archive");
-                        } else {
-                            intent.setDataAndType(importItem.getUri(), "application/vnd.android.package-archive");
-                        }
-                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        startActivity(intent);
-                        ToastManager.showToast(PackageDetailActivity.this, getResources().getString(R.string.activity_detail_install_attention), Toast.LENGTH_SHORT);
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        ToastManager.showToast(this, e.toString(), Toast.LENGTH_SHORT);
-                    }
+                    PackageTransfer.install(this, importItem.getFileItem());
                 } else if (importItem.getImportType() == ImportItem.ImportType.ZIP) {
                     if (findViewById(R.id.package_detail_checkboxes).getVisibility() != View.VISIBLE) {
                         Snackbar.make(findViewById(android.R.id.content), getResources().getString(R.string.activity_detail_wait_loading), Snackbar.LENGTH_SHORT).show();
@@ -478,28 +489,38 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable final Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 0 && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            boolean matched = false;
-            final String uriString = data.getData().getPath().toLowerCase();
-            final ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo();
-            if (zipFileInfo != null) for (String s : zipFileInfo.getResolvedPackageNames()) {
-                if (uriString.endsWith(s.toLowerCase())) {
-                    matched = true;
-                    break;
+        if (requestCode != 0 || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (importItem == null) {
+            // 重建期间，授权结果可能先于外部文件验证返回。
+            if (opensExternalPackage()) deferredTreeGrant = data.getData();
+            return;
+        }
+        handleTreeGrant(data.getData());
+    }
+
+    private void handleTreeGrant(@NonNull final Uri uri) {
+        boolean matched = false;
+        String path = uri.getPath();
+        if (path == null) return;
+        final String uriString = path.toLowerCase();
+        final ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo();
+        if (zipFileInfo != null) for (String s : zipFileInfo.getResolvedPackageNames()) {
+            if (uriString.endsWith(s.toLowerCase())) {
+                matched = true;
+                break;
+            }
+        }
+        if (matched) {
+            takePersistPermission(uri);
+            refreshDataObbPermissionElements();
+        } else {
+            showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_warn, new Runnable() {
+                @Override
+                public void run() {
+                    takePersistPermission(uri);
+                    refreshDataObbPermissionElements();
                 }
-            }
-            if (matched) {
-                takePersistPermission(data.getData());
-                refreshDataObbPermissionElements();
-            } else {
-                showAttentionDialog(R.string.dialog_grant_attention_title, R.string.dialog_grant_warn, new Runnable() {
-                    @Override
-                    public void run() {
-                        takePersistPermission(data.getData());
-                        refreshDataObbPermissionElements();
-                    }
-                });
-            }
+            });
         }
     }
 

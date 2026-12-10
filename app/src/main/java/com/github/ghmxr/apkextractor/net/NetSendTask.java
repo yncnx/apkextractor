@@ -1,6 +1,7 @@
 package com.github.ghmxr.apkextractor.net;
 
 import android.content.Context;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -59,7 +60,7 @@ public class NetSendTask implements UdpThread.UdpThreadCallback {
         try {
             new UdpThread.UdpSendTask(ipMessage.toProtocolString(), InetAddress.getByName(getBroadcastIp()), SPUtil.getPortNumber(context), null).start();
         } catch (UnknownHostException e) {
-            e.printStackTrace();
+            Log.w("NetSendTask", "Legacy LAN operation failed");
         }
     }
 
@@ -99,7 +100,7 @@ public class NetSendTask implements UdpThread.UdpThreadCallback {
             sendTask.start();
             this.targetIp = targetIp;
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("NetSendTask", "Legacy LAN operation failed");
         }
     }
 
@@ -114,7 +115,7 @@ public class NetSendTask implements UdpThread.UdpThreadCallback {
         try {
             new UdpThread.UdpSendTask(ipMessage.toProtocolString(), InetAddress.getByName(targetIp), SPUtil.getPortNumber(context), null).start();
         } catch (UnknownHostException e) {
-            e.printStackTrace();
+            Log.w("NetSendTask", "Legacy LAN operation failed");
         }
     }
 
@@ -123,7 +124,7 @@ public class NetSendTask implements UdpThread.UdpThreadCallback {
             if (sendTask != null) sendTask.setInterrupted();
             sendTask = null;
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("NetSendTask", "Legacy LAN operation failed");
         }
     }
 
@@ -137,7 +138,7 @@ public class NetSendTask implements UdpThread.UdpThreadCallback {
         try {
             serverSocket.close();
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("NetSendTask", "Legacy LAN operation failed");
         }
     }
 
@@ -283,16 +284,13 @@ public class NetSendTask implements UdpThread.UdpThreadCallback {
                     outputStream.close();
                     inputStream.close();
                 } catch (Exception e) {
-                    e.printStackTrace();
-                    error_info.append(fileItem.getName());
-                    error_info.append(" : ");
-                    error_info.append(e.toString());
-                    error_info.append("\n\n");
+                    Log.w("NetSendTask", "Legacy LAN operation failed");
+                    error_info.append("#").append(i + 1).append(" : LAN send failed\n\n");
                 } finally {
                     try {
                         if (socket != null) socket.close();
                     } catch (Exception e) {
-                        e.printStackTrace();
+                        Log.w("NetSendTask", "Legacy LAN operation failed");
                     }
                 }
             }
@@ -310,7 +308,7 @@ public class NetSendTask implements UdpThread.UdpThreadCallback {
             try {
                 socket.close();
             } catch (Exception e) {
-                e.printStackTrace();
+                Log.w("NetSendTask", "Legacy LAN operation failed");
             }
         }
 

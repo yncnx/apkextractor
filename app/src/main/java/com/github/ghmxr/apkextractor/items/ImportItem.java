@@ -5,7 +5,6 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
-import android.net.Uri;
 import android.os.Build;
 
 import androidx.annotation.NonNull;
@@ -15,6 +14,7 @@ import com.github.ghmxr.apkextractor.DisplayItem;
 import com.github.ghmxr.apkextractor.MyApplication;
 import com.github.ghmxr.apkextractor.R;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
+import com.github.ghmxr.apkextractor.utils.PackageFilePolicy;
 import com.github.ghmxr.apkextractor.utils.PinyinUtil;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.github.ghmxr.apkextractor.utils.ZipFileUtil;
@@ -58,16 +58,17 @@ public class ImportItem implements DisplayItem<ImportItem>, Comparable<ImportIte
         minSdkVersion = context.getResources().getString(R.string.word_unknown);
         targetSdkVersion = context.getResources().getString(R.string.word_unknown);
         drawable = context.getResources().getDrawable(R.drawable.icon_file);
-        if (fileItem.getName().trim().toLowerCase().endsWith(".zip")
-                || fileItem.getName().trim().toLowerCase().endsWith(SPUtil.getCompressingExtensionName(context).toLowerCase())) {
+        String fileName = fileItem.getName();
+        String backupType = PackageFilePolicy.packageType(fileName, SPUtil.getCompressingExtensionName(context));
+        if (PackageFilePolicy.ZIP.equals(backupType)) {
             importType = ImportType.ZIP;
             drawable = context.getResources().getDrawable(R.drawable.icon_zip);
         }
-        if (fileItem.getName().trim().toLowerCase().endsWith(".xapk")) {
+        if (fileName != null && "xapk".equalsIgnoreCase(EnvironmentUtil.getFileExtensionName(fileName.trim()))) {
             importType = ImportType.ZIP;
             drawable = context.getResources().getDrawable(R.drawable.icon_xapk);
         }
-        if (fileItem.getName().trim().toLowerCase().endsWith(".apk")) {
+        if (PackageFilePolicy.APK.equals(backupType)) {
             importType = ImportType.APK;
             PackageManager packageManager = context.getApplicationContext().getPackageManager();
             if (fileItem.isFileInstance()) {
@@ -218,31 +219,6 @@ public class ImportItem implements DisplayItem<ImportItem>, Comparable<ImportIte
     public @Nullable
     InputStream getZipInputStream() throws Exception {
         if (importType == ImportType.ZIP) return fileItem.getInputStream();
-        return null;
-    }
-
-    public @Nullable
-    Uri getUri() {
-        if (fileItem.isDocumentFile()) {
-            return fileItem.getDocumentFile().getUri();
-        }
-        if (fileItem.isFileInstance()) {
-            return EnvironmentUtil.getUriForFileByFileProvider(MyApplication.getApplication(), fileItem.getFile());
-        }
-        if (fileItem.isShareUriInstance()) {
-            return fileItem.getContentUri();
-        }
-        return null;
-    }
-
-    /**
-     * 如果此导入项为存储到内置存储的Uri.fromFile()
-     *
-     * @return uri
-     */
-    public @Nullable
-    Uri getUriFromFile() {
-        if (fileItem.isFileInstance()) return Uri.fromFile(fileItem.getFile());
         return null;
     }
 

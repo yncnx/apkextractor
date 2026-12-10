@@ -1,6 +1,5 @@
 package com.github.ghmxr.apkextractor.utils;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -38,7 +37,6 @@ import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
-import androidx.core.content.FileProvider;
 import androidx.documentfile.provider.DocumentFile;
 
 import com.github.ghmxr.apkextractor.Constants;
@@ -506,14 +504,6 @@ public class EnvironmentUtil {
     }
 
     /**
-     * 通过contentUri获取文件路径
-     */
-    public static @Nullable
-    String getFilePathFromContentUri(@NonNull Context context, @NonNull Uri contentUri) {
-        return queryResultByContentResolver(context, contentUri, MediaStore.Files.FileColumns.DATA);
-    }
-
-    /**
      * 通过contentUri获取文件大小，返回字符串型长度，单位字节
      */
     public static @Nullable
@@ -521,33 +511,20 @@ public class EnvironmentUtil {
         return queryResultByContentResolver(context, contentUri, MediaStore.Files.FileColumns.SIZE);
     }
 
-    @SuppressLint("Range")
     private static @Nullable
-    String queryResultByContentResolver(@NonNull Context context, @NonNull Uri contentUri, @NonNull String selection) {
+    String queryResultByContentResolver(@NonNull Context context, @NonNull Uri contentUri, @NonNull String column) {
         try {
-            String result = null;
-            Cursor cursor = context.getContentResolver().query(contentUri,
-                    new String[]{selection},
-                    null, null, null);
+            Cursor cursor = context.getContentResolver().query(contentUri, new String[]{column}, null, null, null);
             if (cursor == null) return null;
-            else {
-                if (cursor.moveToFirst()) {
-                    result = cursor.getString(cursor.getColumnIndex(selection));
-                }
+            try {
+                int index = cursor.getColumnIndex(column);
+                return index >= 0 && cursor.moveToFirst() ? cursor.getString(index) : null;
+            } finally {
                 cursor.close();
             }
-            return result;
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (RuntimeException e) {
+            return null;
         }
-        return null;
-    }
-
-    /**
-     * 传入的file须为主存储下的文件，且对file有完整的读写权限
-     */
-    public static Uri getUriForFileByFileProvider(@NonNull Context context, @NonNull File file) {
-        return FileProvider.getUriForFile(context, context.getPackageName() + ".FileProvider", file);
     }
 
     /**

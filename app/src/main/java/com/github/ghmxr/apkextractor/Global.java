@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -30,12 +29,14 @@ import com.github.ghmxr.apkextractor.ui.ImportingDialog;
 import com.github.ghmxr.apkextractor.ui.ShareSelectionDialog;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
 import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
+import com.github.ghmxr.apkextractor.utils.PackageTransfer;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -430,54 +431,10 @@ public class Global {
     }
 
     /**
-     * 执行分享应用操作
-     */
-    public static void shareCertainFiles(@NonNull Context context, @NonNull List<Uri> uris, @NonNull String title) {
-        if (uris.size() == 0) return;
-        Intent intent = new Intent();
-        //intent.setType("application/vnd.android.package-archive");
-        intent.setType("application/x-zip-compressed");
-        if (uris.size() > 1) {
-            intent.setAction(Intent.ACTION_SEND_MULTIPLE);
-            //ArrayList<Uri> uris=new ArrayList<>();
-            //for(String path:paths) uris.add(Uri.fromFile(new File(path)));
-            intent.putExtra(Intent.EXTRA_STREAM, new ArrayList<>(uris));
-        } else {
-            intent.setAction(Intent.ACTION_SEND);
-            intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
-        }
-        intent.putExtra(Intent.EXTRA_SUBJECT, title);
-        intent.putExtra(Intent.EXTRA_TEXT, title);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try {
-            context.startActivity(Intent.createChooser(intent, title));
-        } catch (Exception e) {
-            e.printStackTrace();
-            ToastManager.showToast(context, e.toString(), Toast.LENGTH_SHORT);
-        }
-    }
-
-    /**
      * 通过系统分享接口分享本应用
      */
     public static void shareThisApp(@NonNull Context context) {
-        try {
-            ApplicationInfo applicationInfo = context.getPackageManager().getApplicationInfo(context.getPackageName(), 0);
-            final String title = context.getResources().getString(R.string.share_title);
-            Intent intent = new Intent(Intent.ACTION_SEND);
-            intent.setType("application/vnd.android.package-archive");
-            intent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(new File(applicationInfo.sourceDir)));
-            intent.putExtra(Intent.EXTRA_SUBJECT, title);
-            intent.putExtra(Intent.EXTRA_TEXT, title);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            context.startActivity(Intent.createChooser(intent, title));
-        } catch (Exception e) {
-            e.printStackTrace();
-            ToastManager.showToast(context, e.toString(), Toast.LENGTH_SHORT);
-        }
+        File apk = new File(context.getApplicationInfo().sourceDir);
+        PackageTransfer.share(context, Collections.singletonList(FileItem.createFileItemInstance(apk)));
     }
-
-
 }

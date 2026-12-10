@@ -320,15 +320,15 @@
     <string name="receive_log_ip">IP地址:</string>
     <string name="receive_log_port">端口号:</string>
     <string name="receive_log_self_ip">本机IP:</string>
-    <string name="receive_log_send_online_broadcast">发送在线广播报文到:</string>
+    <string name="receive_log_send_online_broadcast">已发送在线通知。</string>
     <string name="receive_log_send_refuse_broadcast">发送拒绝接收文件报文到:</string>
     <string name="receive_log_send_stop_broadcast">发送停止接收文件报文到:</string>
     <string name="receive_log_send_offline_broadcast">发送下线报文到:</string>
-    <string name="receive_log_received_answer_request">收到在线回复请求报文:</string>
+    <string name="receive_log_received_answer_request">收到设备发现请求。</string>
     <string name="receive_log_received_file_request">收到接收文件请求报文:</string>
-    <string name="receive_log_received_send_cancel">收到发送端取消发送文件报文:</string>
-    <string name="receive_log_received_transfer_interrupt">收到发送端终止发送文件报文:</string>
-    <string name="receive_log_starting_receiving_files">开始接收第#N个文件，路径#P，长度#L</string>
+    <string name="receive_log_received_send_cancel">收到取消请求。</string>
+    <string name="receive_log_received_transfer_interrupt">文件接收已中断。</string>
+    <string name="receive_log_starting_receiving_files">开始接收第 #N 个文件。</string>
     <string name="receive_log_receiving_file_exception">接收第#N个文件出现异常，异常信息：\n</string>
     <string name="receive_log_receiving_files_completed">接收文件完成</string>
 
@@ -426,4 +426,9 @@
         mxremail@qq.com \n\n
         打赏作者：
         </string>
+    <string name="share_legacy_single">此 Android 版本每次只能分享一个文件。</string>
+    <string name="share_preparing">正在准备只读文件，请稍候…</string>
+    <string name="share_failed">无法分享。请检查文件是否可读、缓存空间是否足够，以及是否安装了接收应用。</string>
+    <string name="install_open_failed">无法打开系统安装器。已保存的文件不受影响。</string>
+    <string name="install_legacy_local_only">此 Android 版本只能安装本地 APK。请先将 APK 保存到共享存储，再打开安装。</string>
 </resources>

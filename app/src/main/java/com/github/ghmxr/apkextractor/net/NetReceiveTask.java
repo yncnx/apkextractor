@@ -10,7 +10,6 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStatVfs;
-import android.text.format.Formatter;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -61,7 +60,6 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
         deviceName = SPUtil.getDeviceName(context);
         udpThread = new UdpThread(context, this);
         udpThread.start();
-        postLogInfoToCallback(context.getResources().getString(R.string.receive_log_self_ip) + EnvironmentUtil.getSelfIp(context));
         sendOnlineBroadcastUdp();
     }
 
@@ -73,9 +71,9 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
             final int portNumber = SPUtil.getPortNumber(context);
             new UdpThread.UdpSendTask(ipMessage.toProtocolString(), InetAddress.getByName(broadcastAddress),
                     portNumber, null).start();
-            postLogInfoToCallback(context.getResources().getString(R.string.receive_log_send_online_broadcast) + broadcastAddress + "," + context.getResources().getString(R.string.receive_log_port) + portNumber);
+            postLogInfoToCallback(context.getString(R.string.receive_log_send_online_broadcast));
         } catch (UnknownHostException e) {
-            e.printStackTrace();
+            Log.w("NetReceiveTask", "Legacy LAN operation failed");
         }
     }
 
@@ -143,18 +141,15 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
             default:
                 break;
             case IpMessageConstants.MSG_REQUEST_ONLINE_DEVICES: {
-                postLogInfoToCallback(context.getResources().getString(R.string.receive_log_received_answer_request)
-                        + context.getResources().getString(R.string.receive_log_ip) + senderIp + "," + context.getResources().getString(R.string.receive_log_port)
-                        + port);
+                postLogInfoToCallback(context.getString(R.string.receive_log_received_answer_request));
                 IpMessage ipMessage_answer = new IpMessage();
                 ipMessage_answer.setDeviceName(deviceName);
                 ipMessage_answer.setCommand(IpMessageConstants.MSG_ONLINE_ANSWER);
                 try {
                     new UdpThread.UdpSendTask(ipMessage_answer.toProtocolString(), InetAddress.getByName(senderIp), port, null).start();
-                    postLogInfoToCallback(context.getResources().getString(R.string.receive_log_send_online_broadcast) + senderIp
-                            + "," + context.getResources().getString(R.string.receive_log_port) + port);
+                    postLogInfoToCallback(context.getString(R.string.receive_log_send_online_broadcast));
                 } catch (UnknownHostException e) {
-                    e.printStackTrace();
+                    Log.w("NetReceiveTask", "Legacy LAN operation failed");
                 }
             }
             break;
@@ -188,9 +183,7 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
             }
             break;
             case IpMessageConstants.MSG_SEND_FILE_CANCELED: {
-                postLogInfoToCallback(context.getResources().getString(R.string.receive_log_received_send_cancel)
-                        + context.getResources().getString(R.string.receive_log_ip) + senderIp + ","
-                        + context.getResources().getString(R.string.receive_log_port) + port);
+                postLogInfoToCallback(context.getString(R.string.receive_log_received_send_cancel));
                 if (senderIp.equals(this.senderIp) && port == this.port && netTcpFileReceiveTask == null) {
                     if (callback != null) Global.handler.post(new Runnable() {
                         @Override
@@ -215,9 +208,7 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
                         callback.onFileReceiveInterrupted();
                     }
                 });
-                postLogInfoToCallback(context.getResources().getString(R.string.receive_log_received_transfer_interrupt)
-                        + context.getResources().getString(R.string.receive_log_ip) + senderIp + ","
-                        + context.getResources().getString(R.string.receive_log_port) + port);
+                postLogInfoToCallback(context.getString(R.string.receive_log_received_transfer_interrupt));
             }
             break;
         }
@@ -243,8 +234,9 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
     }
 
     private static String receiveError(Exception e) {
-        String message = e.getMessage();
-        return message == null || message.trim().isEmpty() ? "Receive failed" : message;
+        if (e instanceof SocketTimeoutException) return "Receive timed out";
+        if (e instanceof SecurityException) return "Receive permission denied";
+        return "Receive failed";
     }
 
     @RequiresApi(21)
@@ -402,7 +394,7 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
                     remaining -= item.length;
                 } catch (Exception e) {
                     if (!isInterrupted) {
-                        error_info.append(item.getFileName()).append(" : ").append(receiveError(e));
+                        error_info.append("#").append(i + 1).append(" : ").append(receiveError(e));
                     }
                     // 每个连接对应一个文件。失败后停止剩余接收，避免后续连接错配文件。
                     break;
@@ -412,7 +404,7 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
                         try {
                             connection.close();
                         } catch (IOException e) {
-                            Log.w("NetReceiveTask", "Cannot close the receive connection", e);
+                            Log.w("NetReceiveTask", "Cannot close the receive connection");
                         }
                     }
                 }
@@ -471,7 +463,7 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
                     try {
                         if (!staged.delete()) Log.w("NetReceiveTask", "Cannot clean up an incomplete received document");
                     } catch (RuntimeException e) {
-                        Log.w("NetReceiveTask", "Cannot clean up an incomplete received document", e);
+                        Log.w("NetReceiveTask", "Cannot clean up an incomplete received document");
                     }
                 }
             }
@@ -492,9 +484,7 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
             checkActive();
             final String displayPath = SPUtil.getDisplayingExportPath(context) + "/" + savedName;
             reportProgress(displayPath);
-            postLogInfoToCallback(context.getResources().getString(R.string.receive_log_starting_receiving_files)
-                    .replace("#N", String.valueOf(order)).replace("#P", displayPath)
-                    .replace("#L", Formatter.formatFileSize(context, item.length)));
+            postLogInfoToCallback(context.getString(R.string.receive_log_starting_receiving_files).replace("#N", String.valueOf(order)));
             return ReceivePayload.copy(connection.getInputStream(), output, item.length, new ReceivePayload.Checkpoint() {
                 private long nextSpaceCheck;
                 private int previousTimeout;
@@ -549,7 +539,7 @@ public class NetReceiveTask implements UdpThread.UdpThreadCallback {
                 try {
                     connection.close();
                 } catch (IOException e) {
-                    e.printStackTrace();
+                    Log.w("NetReceiveTask", "Legacy LAN operation failed");
                 }
             }
         }

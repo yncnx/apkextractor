@@ -3,10 +3,8 @@ package com.github.ghmxr.apkextractor.tasks;
 import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.PermissionChecker;
@@ -16,10 +14,9 @@ import com.github.ghmxr.apkextractor.Constants;
 import com.github.ghmxr.apkextractor.Global;
 import com.github.ghmxr.apkextractor.items.FileItem;
 import com.github.ghmxr.apkextractor.items.ImportItem;
-import com.github.ghmxr.apkextractor.ui.ToastManager;
 import com.github.ghmxr.apkextractor.utils.DocumentFileUtil;
-import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
 import com.github.ghmxr.apkextractor.utils.OutputUtil;
+import com.github.ghmxr.apkextractor.utils.PackageTransfer;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.github.ghmxr.apkextractor.utils.StorageUtil;
 import com.github.ghmxr.apkextractor.utils.ZipRestoreDocuments;
@@ -61,7 +58,7 @@ public class ImportTask extends Thread {
     private final ArrayList<String> error_info_list = new ArrayList<>();
 
     private final ImportTaskCallback callback;
-    private Uri apkUri;
+    private FileItem restoredApk;
     private int apk_num = 0;
 
     public ImportTask(@NonNull Context context, @NonNull List<ImportItem> importItems, ImportTaskCallback callback) {
@@ -126,21 +123,13 @@ public class ImportTask extends Thread {
             if (callback != null) Global.handler.post(new Runnable() {
                 @Override
                 public void run() {
+                    if (isInterrupted) return;
                     callback.onImportTaskFinished(error_info_list);
 //                context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_IMPORT_ITEMS_LIST));
                     context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_AVAILIBLE_STORAGE));
                     context.sendBroadcast(new Intent(Constants.ACTION_REFILL_IMPORT_LIST));
-                    try {
-                        if (importItemArrayList.size() == 1 && apkUri != null && error_info_list.size() == 0) {
-                            Intent intent = new Intent(Intent.ACTION_VIEW);
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                            context.startActivity(intent);
-                        }
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        ToastManager.showToast(context, e.toString(), Toast.LENGTH_SHORT);
+                    if (!isInterrupted && importItemArrayList.size() == 1 && restoredApk != null && error_info_list.isEmpty()) {
+                        PackageTransfer.install(context, restoredApk);
                     }
                 }
             });
@@ -170,7 +159,6 @@ public class ImportTask extends Thread {
 
     private void restoreApk(InputStream input, String fileName) throws Exception {
         OutputStream output;
-        Uri restoredUri;
         if (isExternal) {
             DocumentFile parent = OutputUtil.getExportPathDocumentFile(context);
             String writeFileName = getApkFileNameWithNum(fileName);
@@ -183,7 +171,6 @@ public class ImportTask extends Thread {
             if (document == null) throw new IOException("Cannot create the restored APK");
             currentWrtingFileItem = FileItem.createFileItemInstance(document);
             currentWritePath = SPUtil.getDisplayingExportPath(context) + "/" + writeFileName;
-            restoredUri = document.getUri();
             output = OutputUtil.getOutputStreamForDocumentFile(context, document);
         } else {
             File directory = new File(SPUtil.getInternalSavePath(context));
@@ -199,14 +186,12 @@ public class ImportTask extends Thread {
             currentWrtingFileItem = FileItem.createFileItemInstance(file);
             currentWritePath = file.getPath();
             ZipRestorePath.requireUnredirected(file);
-            restoredUri = Build.VERSION.SDK_INT <= 23 ? Uri.fromFile(file)
-                    : EnvironmentUtil.getUriForFileByFileProvider(context, file);
             output = new FileOutputStream(file);
         }
         copyRestoredFile(input, output);
         if (!isInterrupted) {
             apkItems.add(new ImportItem(currentWrtingFileItem));
-            apkUri = restoredUri;
+            restoredApk = currentWrtingFileItem;
             currentWrtingFileItem = null;
         }
     }

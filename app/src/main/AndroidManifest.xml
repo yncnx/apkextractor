@@ -26,41 +26,54 @@
             android:theme="@style/AppTheme.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <action android:name="android.intent.action.VIEW" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
         <activity
             android:name=".activities.AppDetailActivity"
+            android:exported="false"
             android:label=""
             android:theme="@style/AppTheme.NoActionBar" />
         <activity
             android:name=".activities.SettingActivity"
+            android:exported="false"
             android:label="@string/activity_settings_title"
             android:theme="@style/AppTheme.NoActionBar" />
         <activity
             android:name=".activities.FolderSelectorActivity"
+            android:exported="false"
             android:label="@string/activity_folder_selector_title"
             android:theme="@style/AppTheme.NoActionBar" />
         <activity
             android:name=".activities.PackageDetailActivity"
+            android:label="@string/activity_package_detail"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar" />
+        <activity
+            android:name=".activities.OpenPackageActivity"
             android:label="@string/activity_package_detail"
             android:exported="true"
             android:theme="@style/AppTheme.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/vnd.android.package-archive" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-xapk" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
         <activity
             android:name=".activities.GrantActivity"
+            android:exported="false"
             android:theme="@style/CommonTheme" />
 
         <provider
             android:authorities="${applicationId}.FileProvider"
-            android:name="androidx.core.content.FileProvider"
+            android:name=".utils.ReadOnlyPackageProvider"
             android:grantUriPermissions="true"
             android:exported="false">
             <meta-data

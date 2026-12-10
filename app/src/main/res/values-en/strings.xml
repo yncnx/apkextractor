@@ -288,15 +288,15 @@
     <string name="activity_send_no_device_att2"><u>look for help?</u></string>
     <string name="receive_log_ip">IP Address:</string>
     <string name="receive_log_port">port number:</string>
-    <string name="receive_log_send_online_broadcast">sending online message to:</string>
+    <string name="receive_log_send_online_broadcast">Sent an online notification.</string>
     <string name="receive_log_send_refuse_broadcast">sending refuse receiving file message to:</string>
     <string name="receive_log_send_stop_broadcast">sending stop receiving files message to:</string>
     <string name="receive_log_send_offline_broadcast">sending offline message to:</string>
-    <string name="receive_log_received_answer_request">received online answering request message:</string>
+    <string name="receive_log_received_answer_request">Received a discovery request.</string>
     <string name="receive_log_received_file_request">received receiving file request message:</string>
-    <string name="receive_log_received_send_cancel">received sending files canceled message:</string>
-    <string name="receive_log_received_transfer_interrupt">received sending files interrupted message:</string>
-    <string name="receive_log_starting_receiving_files">Starting to receive file #N, path: #P, length: #L</string>
+    <string name="receive_log_received_send_cancel">Received a cancellation request.</string>
+    <string name="receive_log_received_transfer_interrupt">File reception was interrupted.</string>
+    <string name="receive_log_starting_receiving_files">Started receiving file #N.</string>
     <string name="receive_log_receiving_file_exception">Occurs exception while receiving file #N, exception info ：\n</string>
     <string name="receive_log_receiving_files_completed">Receiving files completed</string>
 
@@ -423,4 +423,9 @@
     <string name="dialog_compress_extension_att">*this option only changes the extension of the compressed exporting files, but will not change the content of zip itself</string>
     <string name="activity_settings_package_exclude">Filter out packages</string>
     <string name="activity_settings_package_exclude_description">filter out compressed packages without data, obb or apk</string>
+    <string name="share_legacy_single">This Android version can share only one file at a time.</string>
+    <string name="share_preparing">Preparing read-only files…</string>
+    <string name="share_failed">Cannot share. Check that the files are readable, cache space is available, and a receiving app is installed.</string>
+    <string name="install_open_failed">Cannot open the system installer. Saved files are unchanged.</string>
+    <string name="install_legacy_local_only">This Android version can only install local APKs. Save the APK to shared storage before opening it.</string>
 </resources>

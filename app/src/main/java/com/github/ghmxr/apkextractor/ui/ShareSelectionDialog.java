@@ -2,7 +2,6 @@ package com.github.ghmxr.apkextractor.ui;
 
 import android.app.Dialog;
 import android.content.Context;
-import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -11,13 +10,10 @@ import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 
-import com.github.ghmxr.apkextractor.Global;
 import com.github.ghmxr.apkextractor.R;
 import com.github.ghmxr.apkextractor.items.FileItem;
-import com.github.ghmxr.apkextractor.utils.EnvironmentUtil;
+import com.github.ghmxr.apkextractor.utils.PackageTransfer;
 
-import java.io.File;
-import java.util.ArrayList;
 import java.util.List;
 
 public class ShareSelectionDialog extends Dialog implements View.OnClickListener {
@@ -54,32 +50,9 @@ public class ShareSelectionDialog extends Dialog implements View.OnClickListener
         switch (v.getId()) {
             default:
                 break;
-            case R.id.dialog_share_system: {
-                ArrayList<Uri> uris = new ArrayList<>();
-                for (FileItem fileItem : fileItems) {
-                    if (fileItem.isFileInstance()) {
-                        File file = fileItem.getFile();
-                        Uri uri;
-                        if (file.getAbsolutePath().toLowerCase().startsWith("/data/app")) {
-                            uri = Uri.fromFile(file);
-                        } else {
-                            try {
-                                uri = EnvironmentUtil.getUriForFileByFileProvider(context, file);
-                            } catch (Exception e) {
-                                uri = Uri.fromFile(file);
-                                e.printStackTrace();
-                            }
-                        }
-                        uris.add(uri);
-                    } else if (fileItem.isDocumentFile()) {
-                        uris.add(fileItem.getDocumentFile().getUri());
-                    } else if (fileItem.isShareUriInstance()) {
-                        uris.add(fileItem.getContentUri());
-                    }
-                }
-                Global.shareCertainFiles(context, uris, context.getResources().getString(R.string.share_title));
-            }
-            break;
+            case R.id.dialog_share_system:
+                PackageTransfer.share(context, fileItems);
+                break;
             case R.id.dialog_share_cancel: {
             }
             break;

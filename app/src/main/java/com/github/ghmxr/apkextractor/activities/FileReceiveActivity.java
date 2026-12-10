@@ -2,6 +2,7 @@ package com.github.ghmxr.apkextractor.activities;
 
 import android.content.DialogInterface;
 import android.os.Bundle;
+import android.util.Log;
 import android.text.TextUtils;
 import android.text.format.Formatter;
 import android.view.LayoutInflater;
@@ -62,15 +63,15 @@ public class FileReceiveActivity extends BaseActivity implements NetReceiveTask.
         try {
             getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("FileReceiveActivity", "Legacy LAN operation failed");
         }
         try {
             netReceiveTask = new NetReceiveTask(this, this);
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("FileReceiveActivity", "Legacy LAN operation failed");
             new AlertDialog.Builder(this)
                     .setTitle(getResources().getString(R.string.word_error))
-                    .setMessage(getResources().getString(R.string.info_bind_port_error) + e.toString())
+                    .setMessage(getResources().getString(R.string.info_bind_port_error))
                     .setCancelable(false)
                     .setPositiveButton(getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
                         @Override
@@ -276,7 +277,7 @@ public class FileReceiveActivity extends BaseActivity implements NetReceiveTask.
         try {
             if (netReceiveTask != null) netReceiveTask.stopTask();
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.w("FileReceiveActivity", "Legacy LAN operation failed");
         }
     }
 

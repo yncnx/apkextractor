@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-path
-        name="shares"
-        path="/" />
+    <cache-path name="shared-packages" path="package-shares/" />
 </paths>
