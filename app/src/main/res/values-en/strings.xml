@@ -174,7 +174,7 @@
     <string name="export_size_unknown">Not verified</string>
     <string name="export_unverified_selection">Some Data/OBB folders could not be checked. Selected folders will be checked again, and the backup will fail if they cannot be read. Unselected folders are not included.</string>
     <string name="toast_import_complete">Importing completed, if there is any apk packages, try to install them manually</string>
-    <string name="toast_import_create_folder_attention">Please confirm the path \'Android/%s/%s\'，try to create this folder if not exists, then click \'use this folder\' </string>
+    <string name="toast_import_create_folder_attention">Please confirm the path \'Android/%1$s/%2$s\'，try to create this folder if not exists, then click \'use this folder\' </string>
 
     <string name="dialog_import_finished_error_title">Attention</string>
     <string name="dialog_import_finished_error_message">The following file(s) occur errors while importing, the infos are listed bellow\n\n</string>

@@ -23,6 +23,10 @@ jobs:
         shell: bash
         run: bash .github/scripts/setup-android-sdk.sh 'platforms;android-32'
 
+      - name: 严格编译 Android 资源
+        shell: bash
+        run: '"$ANDROID_HOME/build-tools/30.0.3/aapt2" compile --dir app/src/main/res -o "$RUNNER_TEMP/apk-kit-resources.zip"'
+
       - name: 校验并安装 Gradle 7.2
         shell: bash
         run: |
@@ -32,16 +36,32 @@ jobs:
           printf '%s  %s\n' f581709a9c35e9cb92e16f585d2c4bc99b2b1a5f85d2badbd3dc6bff59e1e6dd "$archive" | sha256sum -c -
           unzip -q "$archive" -d "$RUNNER_TEMP"
 
-      - name: 运行单测并构建
+      - name: 运行 Lint、单测并构建
         shell: bash
         run: |
           export JAVA_HOME="${JAVA_HOME_11_X64:?需要 Runner 提供 JDK 11}"
           export PATH="$JAVA_HOME/bin:$PATH"
-          tasks=(:app:testDebugUnitTest :app:assembleDebug)
+          tasks=(:app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:assembleDebug)
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
             tasks+=(:app:assembleRelease)
           fi
           "$RUNNER_TEMP/gradle-7.2/bin/gradle" --no-daemon --console=plain "${tasks[@]}"
+
+      - name: 确认执行了单元测试
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          executed = 0
+          for report in Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml'):
+              suite = ElementTree.parse(report).getroot()
+              executed += int(suite.attrib['tests']) - int(suite.get('skipped', '0'))
+          print(f'实际执行单元测试：{executed}')
+          if executed <= 0:
+              raise SystemExit('未执行任何单元测试')
+          PYTHON
 
       - name: 验签调试 APK
         shell: bash

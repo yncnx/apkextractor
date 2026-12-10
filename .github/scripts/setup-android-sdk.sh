@@ -3,7 +3,7 @@ set -euo pipefail
 
 sdk=${ANDROID_HOME:?未设置 Android SDK 路径}
 build_tools="$sdk/build-tools/30.0.3"
-if [[ -x "$build_tools/apksigner" && -x "$build_tools/zipalign" && -x "$build_tools/aapt" ]]; then
+if [[ -x "$build_tools/apksigner" && -x "$build_tools/zipalign" && -x "$build_tools/aapt" && -x "$build_tools/aapt2" ]]; then
     if [[ $# -eq 0 || -f "$sdk/platforms/android-32/android.jar" ]]; then exit 0; fi
 fi
 
@@ -18,4 +18,5 @@ if [[ ! -x "$sdkmanager" ]]; then sdkmanager=$(command -v sdkmanager); fi
 test -x "$build_tools/apksigner"
 test -x "$build_tools/zipalign"
 test -x "$build_tools/aapt"
+test -x "$build_tools/aapt2"
 if [[ $# -gt 0 ]]; then test -s "$sdk/platforms/android-32/android.jar"; fi
