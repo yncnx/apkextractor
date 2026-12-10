@@ -60,6 +60,7 @@ public class ImportTask extends Thread {
     private final ImportTaskCallback callback;
     private FileItem restoredApk;
     private int apk_num = 0;
+    private volatile boolean overwriteConfirmed;
 
     public ImportTask(@NonNull Context context, @NonNull List<ImportItem> importItems, ImportTaskCallback callback) {
         super();
@@ -67,6 +68,11 @@ public class ImportTask extends Thread {
         importItemArrayList.addAll(importItems);
         this.callback = callback;
         isExternal = SPUtil.getIsSaved2ExternalStorage(context);
+    }
+
+    /** 仅在用户明确确认后允许替换既有文件；默认不覆盖预检未报告的同名文件。 */
+    public void setOverwriteConfirmed(boolean confirmed) {
+        this.overwriteConfirmed = confirmed;
     }
 
     @Override
@@ -221,6 +227,7 @@ public class ImportTask extends Thread {
             File root = new File(StorageUtil.getMainExternalStoragePath());
             File target = path.prepareLegacyFile(root);
             currentWritePath = target.getPath();
+            requireConfirmedOverwrite(target.exists());
             File staged = File.createTempFile(".apkkit-restore-", ".part", target.getParentFile());
             currentWrtingFileItem = FileItem.createFileItemInstance(staged);
             if (!staged.getParentFile().equals(path.resolveLegacyFile(root).getParentFile())) {
@@ -234,17 +241,25 @@ public class ImportTask extends Thread {
             }
         } else {
             ZipRestoreDocuments destination = ZipRestoreDocuments.resolve(path, true);
-            DocumentFile document = destination.findFile();
-            if (document == null) {
-                document = destination.createFile();
-                currentWrtingFileItem = FileItem.createFileItemInstance(document);
+            DocumentFile existing = destination.findFile();
+            requireConfirmedOverwrite(existing != null);
+            DocumentFile pending = destination.createPending();
+            currentWrtingFileItem = FileItem.createFileItemInstance(pending);
+            currentWritePath = destination.getDisplayPath();
+            copyRestoredFile(input, context.getContentResolver().openOutputStream(pending.getUri(), "wt"));
+            if (!isInterrupted) {
+                String previous = destination.publish(pending, existing);
+                currentWrtingFileItem = null;
+                if (previous != null) {
+                    error_info_list.add(currentWritePath + ": previous file could not be removed (" + previous + ")");
+                }
             }
-            if (!document.isFile() || !document.canWrite()) {
-                throw new IOException("ZIP restore target is not a writable document file");
-            }
-            currentWritePath = DocumentFileUtil.getDisplayPathForDataObbDocumentFile(document);
-            copyRestoredFile(input, context.getContentResolver().openOutputStream(document.getUri(), "wt"));
-            if (!isInterrupted) currentWrtingFileItem = null;
+        }
+    }
+
+    private void requireConfirmedOverwrite(boolean exists) throws IOException {
+        if (exists && !overwriteConfirmed) {
+            throw new IOException("ZIP restore target already exists; overwrite was not confirmed");
         }
     }
 

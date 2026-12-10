@@ -294,6 +294,7 @@ public class Global {
         final GetImportLengthAndDuplicateInfoTask.GetImportLengthAndDuplicateInfoCallback getImportLengthAndDuplicateInfoCallback = new GetImportLengthAndDuplicateInfoTask.GetImportLengthAndDuplicateInfoCallback() {
             long total = 0L;
             boolean canCallImport = false;
+            int checkFailures = 0;
 
             @Override
             public void onTotalLengthChecked(long total) {
@@ -303,7 +304,7 @@ public class Global {
             }
 
             @Override
-            public void onCheckingFinished(@NonNull List<String> duplication_infos) {
+            public void onCheckingFinished(@NonNull List<String> duplication_infos, boolean skipped) {
                 if (!canCallImport) return;
                 canCallImport = false;
                 dialog_duplication_wait.cancel();
@@ -354,11 +355,15 @@ public class Global {
                         importingDialog.cancel();
                     }
                 });
-                if (duplication_infos.size() == 0) {
+                if (skipped || (duplication_infos.isEmpty() && checkFailures == 0)) {
+                    // 仅用户明确跳过检查时允许覆盖；检查完整且无重复时仍不覆盖写入时才发现的同名文件。
+                    importTask.setOverwriteConfirmed(skipped);
                     importingDialog.show();
                     importTask.start();
-                } else {
-                    StringBuilder stringBuilder = new StringBuilder();
+                    return;
+                }
+                StringBuilder stringBuilder = new StringBuilder();
+                if (!duplication_infos.isEmpty()) {
                     int checkingIndex = duplication_infos.size();
                     int unListed = 0;
                     if (checkingIndex > 100) {
@@ -374,23 +379,34 @@ public class Global {
                         stringBuilder.append(unListed);
                         stringBuilder.append(activity.getResources().getString(R.string.dialog_import_duplicate_more));
                     }
-                    new AlertDialog.Builder(activity)
-                            .setTitle(activity.getResources().getString(R.string.dialog_import_duplicate_title))
-                            .setMessage(activity.getResources().getString(R.string.dialog_import_duplicate_message) + stringBuilder.toString())
-                            .setPositiveButton(activity.getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which) {
-                                    importingDialog.show();
-                                    importTask.start();
-                                }
-                            })
-                            .setNegativeButton(activity.getResources().getString(R.string.dialog_button_cancel), new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which) {
-                                }
-                            })
-                            .show();
                 }
+                if (checkFailures > 0) {
+                    stringBuilder.append(activity.getString(R.string.dialog_import_check_incomplete, checkFailures));
+                }
+                String message = duplication_infos.isEmpty() ? stringBuilder.toString()
+                        : activity.getResources().getString(R.string.dialog_import_duplicate_message) + stringBuilder.toString();
+                new AlertDialog.Builder(activity)
+                        .setTitle(activity.getResources().getString(R.string.dialog_import_duplicate_title))
+                        .setMessage(message)
+                        .setPositiveButton(activity.getResources().getString(R.string.dialog_button_confirm), new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                importTask.setOverwriteConfirmed(true);
+                                importingDialog.show();
+                                importTask.start();
+                            }
+                        })
+                        .setNegativeButton(activity.getResources().getString(R.string.dialog_button_cancel), new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                            }
+                        })
+                        .show();
+            }
+
+            @Override
+            public void onCheckingFailed(int failures) {
+                checkFailures = failures;
             }
         };
         final GetImportLengthAndDuplicateInfoTask infoTask = new GetImportLengthAndDuplicateInfoTask(importItems, getImportLengthAndDuplicateInfoCallback);
@@ -410,7 +426,7 @@ public class Global {
                     checkDuplicateTimeStamp = current;
                     ToastManager.showToast(activity, activity.getResources().getString(R.string.toast_import_check_duplication_continue), Toast.LENGTH_SHORT);
                 } else {
-                    getImportLengthAndDuplicateInfoCallback.onCheckingFinished(new ArrayList<String>());
+                    getImportLengthAndDuplicateInfoCallback.onCheckingFinished(new ArrayList<String>(), true);
                 }
             }
         });

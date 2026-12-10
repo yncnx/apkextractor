@@ -41,6 +41,7 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
         //final StringBuilder stringBuilder=new StringBuilder();
         final ArrayList<String> duplication_infos = new ArrayList<>();
         long total = 0;
+        int failures = 0;
         for (int i = 0; i < importItems.size(); i++) {
             if (isInterrupted) return;
             try {
@@ -63,7 +64,7 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
                 }
 
             } catch (Exception e) {
-                e.printStackTrace();
+                failures++;
             }
         }
 
@@ -103,18 +104,20 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
                             if (existing != null) duplication_infos.add(existing.getUri().getPath());
                         }
                     } catch (Exception e) {
-                        // 查重不创建目录；真正恢复时仍须重新校验条目及目标。
-                        e.printStackTrace();
+                        // 查重不创建目录；失败项如实上报，写入时仍须重新校验目标。
+                        failures++;
                     }
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                failures++;
             }
         }
+        final int check_failures = failures;
         if (callback != null && !isInterrupted) Global.handler.post(new Runnable() {
             @Override
             public void run() {
-                callback.onCheckingFinished(duplication_infos);
+                callback.onCheckingFailed(check_failures);
+                callback.onCheckingFinished(duplication_infos, false);
             }
         });
     }
@@ -126,6 +129,9 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
     public interface GetImportLengthAndDuplicateInfoCallback {
         void onTotalLengthChecked(long total);
 
-        void onCheckingFinished(@NonNull List<String> results);
+        /** 未能完成检查的条目数；大于零时不能把结果当作“无重复”。 */
+        void onCheckingFailed(int failures);
+
+        void onCheckingFinished(@NonNull List<String> results, boolean skipped);
     }
 }

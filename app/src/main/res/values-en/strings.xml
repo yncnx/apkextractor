@@ -428,4 +428,5 @@
     <string name="share_failed">Cannot share. Check that the files are readable, cache space is available, and a receiving app is installed.</string>
     <string name="install_open_failed">Cannot open the system installer. Saved files are unchanged.</string>
     <string name="install_legacy_local_only">This Android version can only install local APKs. Save the APK to shared storage before opening it.</string>
+    <string name="dialog_import_check_incomplete">The duplicate check could not finish for %1$d item(s). If you continue, existing files with the same name will be replaced; a failed replacement keeps the original file. Continue?</string>
 </resources>
