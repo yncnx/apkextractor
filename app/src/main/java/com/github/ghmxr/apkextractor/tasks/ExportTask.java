@@ -45,6 +45,7 @@ public class ExportTask extends Thread {
 
     private final ArrayList<FileItem> write_paths = new ArrayList<>();
     private final StringBuilder error_message = new StringBuilder();
+    private final java.util.concurrent.atomic.AtomicBoolean progressPending = new java.util.concurrent.atomic.AtomicBoolean();
 
     /**
      * 导出任务构造方法
@@ -196,7 +197,10 @@ public class ExportTask extends Thread {
 
     private void publishProgress(String path) {
         long copied = progress;
+        // 进度只投递最新值：已有待执行的更新时不再排队。
+        if (!progressPending.compareAndSet(false, true)) return;
         Global.runOnUiThread(() -> {
+            progressPending.set(false);
             if (listener != null && !isInterrupted) listener.onExportProgressUpdated(copied, total, path);
         });
     }

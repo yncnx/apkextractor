@@ -459,4 +459,5 @@
     <string name="data_obb_restore_apk_only">仅恢复 APK</string>
     <string name="data_obb_each_package">需逐包授权</string>
     <string name="data_obb_regrant">重新授权</string>
+    <string name="zip_scan_failed">无法读取压缩包，未生成任何结果。</string>
 </resources>

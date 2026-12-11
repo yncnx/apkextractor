@@ -7,6 +7,7 @@ import com.github.ghmxr.apkextractor.items.ImportItem;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -18,56 +19,101 @@ import java.util.zip.ZipInputStream;
 
 public class ZipFileUtil {
 
+    /** 扫描归档时的协作取消；实现方只需返回当前是否已取消。 */
+    public interface Cancellation {
+        boolean isCancelled();
+    }
+
+    private static final Cancellation NEVER = () -> false;
+
+    /** 失败时不写入缓存，也不返回部分统计。 */
     @NonNull
-    public static ZipFileInfo getZipFileInfoOfImportItem(@NonNull ImportItem importItem) {
-        FileItem fileItem = importItem.getFileItem();
-        ZipFileInfo zipFileInfo = null;
-        try {
-            if (fileItem.isDocumentFile() || fileItem.isShareUriInstance()) {
-                zipFileInfo = getZipFileInfoOfZipInputStream(fileItem.getInputStream());
-            } else if (fileItem.isFileInstance()) {
-                zipFileInfo = getZipFileInfoOfZipFile(new ZipFile(fileItem.getFile()));
+    public static ZipFileInfo scanAndCache(@NonNull ImportItem importItem, @NonNull FileItem source,
+                                           @NonNull Cancellation cancellation) throws IOException {
+        ZipFileInfo info = scan(source, cancellation);
+        importItem.setZipFileInfo(info);
+        return info;
+    }
+
+    @NonNull
+    public static ZipFileInfo scan(@NonNull FileItem source, @NonNull Cancellation cancellation) throws IOException {
+        if (source.isFileInstance()) {
+            ZipFile zipFile = new ZipFile(source.getFile());
+            try {
+                return getZipFileInfoOfZipFile(zipFile, cancellation);
+            } finally {
+                // ZipFile 在 API 19 前没有实现 Closeable。
+                zipFile.close();
             }
-            importItem.setZipFileInfo(zipFileInfo);
-        } catch (Exception e) {
-            e.printStackTrace();
         }
-        return zipFileInfo != null ? zipFileInfo : new ZipFileInfo();
+        if (!source.isDocumentFile() && !source.isShareUriInstance()) {
+            throw new IOException("Unsupported ZIP source");
+        }
+        InputStream input;
+        try {
+            input = source.getInputStream();
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("Cannot open the ZIP archive", e);
+        }
+        try {
+            return getZipFileInfoOfZipInputStream(input, cancellation);
+        } finally {
+            try {
+                input.close();
+            } catch (IOException ignored) {
+                // 扫描结果已经生成，关闭失败不影响结果。
+            }
+        }
     }
 
     static @NonNull
     ZipFileInfo getZipFileInfoOfZipFile(ZipFile zipFile) throws IOException {
+        return getZipFileInfoOfZipFile(zipFile, NEVER);
+    }
+
+    static @NonNull
+    ZipFileInfo getZipFileInfoOfZipFile(ZipFile zipFile, Cancellation cancellation) throws IOException {
         ZipFileInfo info = new ZipFileInfo();
-        try {
-            Enumeration<? extends ZipEntry> entries = zipFile.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                ZipRestorePath path = parseRestorableFile(entry);
-                if (path != null) info.addEntry(path, entry.getSize());
-            }
-        } finally {
-            // ZipFile 在 API 19 前没有实现 Closeable。
-            zipFile.close();
+        Enumeration<? extends ZipEntry> entries = zipFile.entries();
+        while (entries.hasMoreElements()) {
+            checkCancelled(cancellation);
+            ZipEntry entry = entries.nextElement();
+            ZipRestorePath path = parseRestorableFile(entry);
+            if (path != null) info.addEntry(path, entry.getSize());
         }
         return info;
     }
 
     static @NonNull
     ZipFileInfo getZipFileInfoOfZipInputStream(@NonNull InputStream inputStream) throws IOException {
+        return getZipFileInfoOfZipInputStream(inputStream, NEVER);
+    }
+
+    static @NonNull
+    ZipFileInfo getZipFileInfoOfZipInputStream(@NonNull InputStream inputStream, Cancellation cancellation) throws IOException {
         ZipFileInfo info = new ZipFileInfo();
         try (ZipInputStream zip = new ZipInputStream(inputStream)) {
-            byte[] buffer = new byte[1024];
+            byte[] buffer = new byte[64 * 1024];
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
+                checkCancelled(cancellation);
                 ZipRestorePath path = parseRestorableFile(entry);
-                if (path == null) continue;
                 long size = 0;
                 int length;
-                while ((length = zip.read(buffer)) != -1) size += length;
-                info.addEntry(path, size);
+                while ((length = zip.read(buffer)) != -1) {
+                    checkCancelled(cancellation);
+                    size += length;
+                }
+                if (path != null) info.addEntry(path, size);
             }
         }
         return info;
+    }
+
+    private static void checkCancelled(Cancellation cancellation) throws InterruptedIOException {
+        if (cancellation.isCancelled()) throw new InterruptedIOException("ZIP scan cancelled");
     }
 
     private static ZipRestorePath parseRestorableFile(ZipEntry entry) {

@@ -45,6 +45,7 @@ public class ImportItem implements DisplayItem<ImportItem>, Comparable<ImportIte
     private String apkLabel = "";
     //    private final long lastModified;
     private ZipFileUtil.ZipFileInfo zipFileInfo;
+    private transient FileItem restoreSource;
 
     public transient boolean importData = false;
     public transient boolean importObb = false;
@@ -112,6 +113,7 @@ public class ImportItem implements DisplayItem<ImportItem>, Comparable<ImportIte
 //        this.length = wrapper.length;
 //        this.lastModified = wrapper.lastModified;
         this.zipFileInfo = wrapper.getZipFileInfo();
+        this.restoreSource = wrapper.restoreSource;
         this.importData = importData;
         this.importObb = importObb;
         this.importApk = importApk;
@@ -228,6 +230,19 @@ public class ImportItem implements DisplayItem<ImportItem>, Comparable<ImportIte
 
     public void setZipFileInfo(ZipFileUtil.ZipFileInfo zipFileInfo) {
         this.zipFileInfo = zipFileInfo;
+    }
+
+    /** 恢复实际读取的来源；未暂存时即原始文件。 */
+    public FileItem getRestoreSource() {
+        return restoreSource != null ? restoreSource : fileItem;
+    }
+
+    public void setRestoreSource(FileItem restoreSource) {
+        this.restoreSource = restoreSource;
+    }
+
+    public boolean hasStagedSource() {
+        return restoreSource != null && restoreSource != fileItem;
     }
 
     @Override

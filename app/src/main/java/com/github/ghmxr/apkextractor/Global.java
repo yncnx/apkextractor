@@ -292,6 +292,8 @@ public class Global {
                 .setPositiveButton(activity.getResources().getString(R.string.action_continue), null)
                 .setCancelable(false)
                 .show();
+        final boolean[] cancelledByUser = {false};
+        final GetImportLengthAndDuplicateInfoTask[] infoTaskRef = new GetImportLengthAndDuplicateInfoTask[1];
         final GetImportLengthAndDuplicateInfoTask.GetImportLengthAndDuplicateInfoCallback getImportLengthAndDuplicateInfoCallback = new GetImportLengthAndDuplicateInfoTask.GetImportLengthAndDuplicateInfoCallback() {
             long total = 0L;
             boolean canCallImport = false;
@@ -300,7 +302,7 @@ public class Global {
 
             @Override
             public void onPreflightReady(long total, @NonNull Set<String> trees) {
-                if (!dialog_duplication_wait.isShowing()) return;
+                if (cancelledByUser[0] || !dialog_duplication_wait.isShowing()) return;
                 approvedTrees = trees;
                 this.total = total;
                 canCallImport = true;
@@ -309,8 +311,9 @@ public class Global {
 
             @Override
             public void onRestoreBlocked(@NonNull List<String> reasons) {
-                if (!dialog_duplication_wait.isShowing()) return;
+                if (cancelledByUser[0] || !dialog_duplication_wait.isShowing()) return;
                 dialog_duplication_wait.dismiss();
+                if (infoTaskRef[0] != null) infoTaskRef[0].releaseStaged();
                 if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
                 StringBuilder message = new StringBuilder(activity.getString(R.string.data_obb_restore_blocked));
                 for (int i = 0; i < Math.min(20, reasons.size()); i++) message.append("\n\n").append(reasons.get(i));
@@ -330,8 +333,11 @@ public class Global {
 
             @Override
             public void onCheckingFinished(@NonNull List<String> duplication_infos, boolean skipped) {
-                if (!canCallImport || !dialog_duplication_wait.isShowing()
-                        || activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
+                if (cancelledByUser[0] || !canCallImport || !dialog_duplication_wait.isShowing()
+                        || activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+                    if (infoTaskRef[0] != null) infoTaskRef[0].releaseStaged();
+                    return;
+                }
                 canCallImport = false;
                 dialog_duplication_wait.cancel();
                 final ImportingDialog importingDialog = new ImportingDialog(activity, total);
@@ -436,11 +442,14 @@ public class Global {
             }
         };
         final GetImportLengthAndDuplicateInfoTask infoTask = new GetImportLengthAndDuplicateInfoTask(importItems, getImportLengthAndDuplicateInfoCallback);
+        infoTaskRef[0] = infoTask;
         dialog_duplication_wait.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                cancelledByUser[0] = true;
                 dialog_duplication_wait.cancel();
                 infoTask.setInterrupted();
+                infoTask.releaseStaged();
             }
         });
         dialog_duplication_wait.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
@@ -452,6 +461,7 @@ public class Global {
                     ToastManager.showToast(activity, activity.getResources().getString(R.string.toast_import_check_duplication_continue), Toast.LENGTH_SHORT);
                 } else {
                     infoTask.setInterrupted();
+                    infoTask.keepStaged();
                     getImportLengthAndDuplicateInfoCallback.onCheckingFinished(new ArrayList<String>(), true);
                 }
             }

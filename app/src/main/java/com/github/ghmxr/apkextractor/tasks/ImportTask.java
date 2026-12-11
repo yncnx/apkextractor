@@ -25,6 +25,7 @@ import com.github.ghmxr.apkextractor.utils.SPUtil;
 import com.github.ghmxr.apkextractor.utils.StorageUtil;
 import com.github.ghmxr.apkextractor.utils.ZipRestoreDocuments;
 import com.github.ghmxr.apkextractor.utils.ZipRestorePath;
+import com.github.ghmxr.apkextractor.utils.ZipStage;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -71,6 +72,7 @@ public class ImportTask extends Thread {
     private final ImportTaskCallback callback;
     private FileItem restoredApk;
     private int apk_num = 0;
+    private final java.util.concurrent.atomic.AtomicBoolean progressPending = new java.util.concurrent.atomic.AtomicBoolean();
     private final LinkedHashMap<String, FileItem> restoredApkEntries = new LinkedHashMap<>();
     private ApkSetManifest setManifest;
     private boolean manifestSeen;
@@ -98,6 +100,14 @@ public class ImportTask extends Thread {
     @Override
     public void run() {
         super.run();
+        try {
+            restoreAll();
+        } finally {
+            ZipStage.release(importItemArrayList);
+        }
+    }
+
+    private void restoreAll() {
         if (!prepareRestoreTrees()) {
             if (!isInterrupted && callback != null) Global.handler.post(() -> {
                 if (!isInterrupted) callback.onImportTaskFinished(error_info_list);
@@ -107,8 +117,8 @@ public class ImportTask extends Thread {
         for (ImportItem importItem : importItemArrayList) {
             if (isInterrupted) break;
             if (importItem.getImportType() != ImportItem.ImportType.ZIP) continue;
-            FileItem source = importItem.getFileItem();
-            String archivePath = source.getPath();
+            FileItem source = importItem.getRestoreSource();
+            String archivePath = importItem.getFileItem().getPath();
             restoredApkEntries.clear();
             setManifest = null;
             manifestSeen = false;
@@ -419,10 +429,14 @@ public class ImportTask extends Thread {
     }
 
     private void postProgressToCallback() {
-        if (callback != null) Global.handler.post(new Runnable() {
+        if (callback == null) return;
+        // 进度只投递最新值：已有待执行的更新时不再排队。
+        if (!progressPending.compareAndSet(false, true)) return;
+        Global.handler.post(new Runnable() {
             @Override
             public void run() {
-                callback.onImportTaskProgress(currentWritePath, progress);
+                progressPending.set(false);
+                if (!isInterrupted) callback.onImportTaskProgress(currentWritePath, progress);
             }
         });
     }

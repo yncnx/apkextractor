@@ -266,7 +266,7 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
                         long obb = 0;
                         long apk = 0;
                         final ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo() == null ?
-                                ZipFileUtil.getZipFileInfoOfImportItem(importItem) : importItem.getZipFileInfo();
+                                ZipFileUtil.scanAndCache(importItem, importItem.getFileItem(), () -> false) : importItem.getZipFileInfo();
                         if (zipFileInfo != null) {
                             data = zipFileInfo.getDataSize();
                             obb = zipFileInfo.getObbSize();
@@ -296,7 +296,7 @@ public class PackageDetailActivity extends BaseActivity implements View.OnClickL
                             public void run() {
                                 findViewById(R.id.package_detail_data_obb_pg).setVisibility(View.GONE);
                                 ToastManager.showToast(PackageDetailActivity.this,
-                                        "Occurs error while reading the file:" + e.toString(),
+                                        getString(R.string.zip_scan_failed),
                                         Toast.LENGTH_SHORT);
                             }
                         });

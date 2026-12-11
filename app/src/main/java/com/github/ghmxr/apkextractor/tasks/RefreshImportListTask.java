@@ -148,7 +148,13 @@ public class RefreshImportListTask extends Thread {
                     if (fileItem.getPath().trim().toLowerCase().endsWith(".zip")
                             || fileItem.getPath().trim().toLowerCase().endsWith(".xapk")
                             || fileItem.getPath().trim().toLowerCase().endsWith("." + SPUtil.getCompressingExtensionName(context).toLowerCase())) {
-                        ZipFileUtil.ZipFileInfo zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
+                        ZipFileUtil.ZipFileInfo zipFileInfo = null;
+                        try {
+                            zipFileInfo = ZipFileUtil.scanAndCache(importItem, importItem.getFileItem(), () -> false);
+                        } catch (Exception e) {
+                            // 读不到就不加入列表，也不缓存空结果。
+                            zipFileInfo = null;
+                        }
                         if (exclude_invalid_package && (zipFileInfo == null || (zipFileInfo.getApkSize() == 0 && zipFileInfo.getDataSize() == 0 && zipFileInfo.getObbSize() == 0))) {
                             canAdd = false;
                         }

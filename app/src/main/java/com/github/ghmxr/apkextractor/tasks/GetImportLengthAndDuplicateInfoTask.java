@@ -10,9 +10,11 @@ import android.content.Context;
 import com.github.ghmxr.apkextractor.Global;
 import com.github.ghmxr.apkextractor.R;
 import com.github.ghmxr.apkextractor.MyApplication;
+import com.github.ghmxr.apkextractor.items.FileItem;
 import com.github.ghmxr.apkextractor.items.ImportItem;
 import com.github.ghmxr.apkextractor.utils.DataObbAccess;
 import com.github.ghmxr.apkextractor.utils.StorageUtil;
+import com.github.ghmxr.apkextractor.utils.ZipStage;
 import com.github.ghmxr.apkextractor.utils.ZipFileUtil;
 import com.github.ghmxr.apkextractor.utils.ZipRestoreDocuments;
 import com.github.ghmxr.apkextractor.utils.ZipRestorePath;
@@ -32,6 +34,7 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
     private final List<ImportItem> importItems;
     private final GetImportLengthAndDuplicateInfoCallback callback;
     private volatile boolean isInterrupted = false;
+    private volatile boolean handedOver;
 
     public GetImportLengthAndDuplicateInfoTask(@NonNull List<ImportItem> importItems
             , @Nullable GetImportLengthAndDuplicateInfoCallback callback) {
@@ -44,6 +47,14 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
     @Override
     public void run() {
         super.run();
+        try {
+            runChecks();
+        } finally {
+            if (!handedOver) ZipStage.release(importItems);
+        }
+    }
+
+    private void runChecks() {
         Context context = MyApplication.getApplication();
         boolean legacy = DataObbAccess.usesLegacyStorage(context);
         Set<String> trees = new LinkedHashSet<>();
@@ -56,7 +67,12 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
             if (isInterrupted) return;
             try {
                 ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo();
-                if (zipFileInfo == null) zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
+                if (zipFileInfo == null) {
+                    // URI 来源先限额暂存，再按中央目录枚举；暂存不可用时退回顺序流扫描。
+                    FileItem staged = ZipStage.ensure(importItem.getFileItem(), context.getCacheDir(), this::isInterrupted);
+                    importItem.setRestoreSource(staged);
+                    zipFileInfo = ZipFileUtil.scanAndCache(importItem, importItem.getRestoreSource(), this::isInterrupted);
+                }
                 if (!legacy && (importItem.importData || importItem.importObb)) {
                     DataObbAccess.addRestoreTrees(trees, zipFileInfo, importItem.importData, importItem.importObb);
                 }
@@ -106,7 +122,7 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
                 ImportItem importItem = importItems.get(i);
                 ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo();
                 if (zipFileInfo == null) {
-                    zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
+                    zipFileInfo = ZipFileUtil.scanAndCache(importItem, importItem.getRestoreSource(), this::isInterrupted);
                 }
                 for (ZipRestorePath path : zipFileInfo.getEntries()) {
                     if (isInterrupted) break;
@@ -136,19 +152,36 @@ public class GetImportLengthAndDuplicateInfoTask extends Thread {
             }
         }
         final int check_failures = failures;
-        if (callback != null && !isInterrupted) Global.handler.post(new Runnable() {
+        if (isInterrupted || callback == null) return;
+        handedOver = true;
+        Global.handler.post(new Runnable() {
             @Override
             public void run() {
-                if (!isInterrupted) {
-                    callback.onCheckingFailed(check_failures);
-                    callback.onCheckingFinished(duplication_infos, false);
+                if (isInterrupted) {
+                    ZipStage.release(importItems);
+                    return;
                 }
+                callback.onCheckingFailed(check_failures);
+                callback.onCheckingFinished(duplication_infos, false);
             }
         });
     }
 
     public void setInterrupted() {
         this.isInterrupted = true;
+    }
+
+    public boolean isInterrupted() {
+        return isInterrupted;
+    }
+
+    /** 导入即将开始时保留暂存副本。 */
+    public void keepStaged() {
+        handedOver = true;
+    }
+
+    public void releaseStaged() {
+        ZipStage.release(importItems);
     }
 
     public interface GetImportLengthAndDuplicateInfoCallback {

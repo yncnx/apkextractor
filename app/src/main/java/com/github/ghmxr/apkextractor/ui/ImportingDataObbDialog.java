@@ -78,11 +78,12 @@ public class ImportingDataObbDialog extends AlertDialog implements View.OnClickL
                 long import_data = 0;
                 long import_obb = 0;
                 long import_apk = 0;
+                int scan_failures = 0;
                 for (ImportItem importItem : list) {
                     try {
                         ZipFileUtil.ZipFileInfo zipFileInfo = importItem.getZipFileInfo();
                         if (zipFileInfo == null) {
-                            zipFileInfo = ZipFileUtil.getZipFileInfoOfImportItem(importItem);
+                            zipFileInfo = ZipFileUtil.scanAndCache(importItem, importItem.getFileItem(), () -> false);
                         }
                         long data = zipFileInfo.getDataSize();
                         long obb = zipFileInfo.getObbSize();
@@ -94,15 +95,19 @@ public class ImportingDataObbDialog extends AlertDialog implements View.OnClickL
                         if (obb > 0) list_obb_controllable.add(importItem);
                         if (apk > 0) list_apk_controllable.add(importItem);
                     } catch (Exception e) {
-                        e.printStackTrace();
+                        scan_failures++;
                     }
                 }
                 final long total_data = import_data;
                 final long total_obb = import_obb;
                 final long total_apk = import_apk;
+                final int scan_failures_final = scan_failures;
                 Global.handler.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (scan_failures_final > 0) {
+                            ToastManager.showToast(getContext(), getContext().getString(R.string.zip_scan_failed), Toast.LENGTH_SHORT);
+                        }
                         if (total_data == 0 && total_obb == 0 && total_apk == 0) {
                             cancel();
                             new AlertDialog.Builder(getContext())
