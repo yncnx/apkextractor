@@ -456,4 +456,5 @@
     <string name="data_obb_each_package">Grant per app</string>
     <string name="data_obb_regrant">Grant again</string>
     <string name="zip_scan_failed">Cannot read the archive; nothing was produced.</string>
+    <string name="import_cancelled">Import cancelled. Files already written are kept.</string>
 </resources>

@@ -23,13 +23,13 @@ import com.github.ghmxr.apkextractor.tasks.ExportTask;
 import com.github.ghmxr.apkextractor.tasks.GetImportLengthAndDuplicateInfoTask;
 import com.github.ghmxr.apkextractor.tasks.ImportTask;
 import com.github.ghmxr.apkextractor.ui.DataObbDialog;
-import com.github.ghmxr.apkextractor.ui.ExportingDialog;
 import com.github.ghmxr.apkextractor.ui.ImportingDataObbDialog;
-import com.github.ghmxr.apkextractor.ui.ImportingDialog;
 import com.github.ghmxr.apkextractor.ui.ShareSelectionDialog;
 import com.github.ghmxr.apkextractor.ui.ToastManager;
+import com.github.ghmxr.apkextractor.ui.TransferUi;
 import com.github.ghmxr.apkextractor.utils.PackageTransfer;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
+import com.github.ghmxr.apkextractor.utils.TransferCenter;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.io.File;
@@ -133,51 +133,51 @@ public class Global {
 
     private static void exportCertainAppItemsToSetPathAndShare(@NonNull final Activity activity,
             @NonNull List<AppItem> items, boolean share, @Nullable final ExportTaskFinishedListener listener) {
-        final ExportingDialog dialog = new ExportingDialog(activity);
         final ExportTask task = new ExportTask(activity, items, null);
-        dialog.setButton(AlertDialog.BUTTON_NEGATIVE, activity.getString(R.string.dialog_export_stop), (d, which) -> {
-            task.setInterrupted();
-            d.cancel();
-        });
+        final long id = TransferUi.center().begin(TransferCenter.Kind.EXPORT,
+                activity.getString(R.string.dialog_export_title), activity, task::setInterrupted);
+        final int requested = items.size();
         task.setExportProgressListener(new ExportTask.ExportProgressListener() {
             @Override public void onExportAppItemStarted(int order, AppItem item, int total, String path) {
-                dialog.setProgressOfApp(order, total, item, path);
+                TransferUi.center().update(id, -1, -1,
+                        activity.getString(R.string.dialog_export_title) + "(" + order + "/" + total + "):" + item.getAppName(),
+                        activity.getString(R.string.dialog_export_msg_apk) + path, -1);
             }
 
             @Override public void onExportProgressUpdated(long current, long total, String path) {
-                dialog.setProgress(current, total);
-                dialog.setProgressOfCurrentZipFile(path);
+                TransferUi.center().update(id, current, total, null, activity.getString(R.string.dialog_export_zip) + path, -1);
             }
 
             @Override public void onExportSpeedUpdated(long speed) {
-                dialog.setSpeed(speed);
+                TransferUi.center().update(id, -1, -1, null, null, speed);
             }
 
             @Override public void onExportTaskFinished(List<FileItem> files, String errors, boolean cancelled) {
-                dialog.cancel();
-                if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
-                if (cancelled) {
-                    ToastManager.showToast(activity, activity.getString(files.isEmpty()
-                            ? R.string.export_cancelled : R.string.export_cancelled_kept), Toast.LENGTH_SHORT);
-                    return;
-                }
-                if (files.isEmpty() || files.size() != items.size() || !errors.isEmpty()) {
-                    String summary = activity.getString(files.isEmpty() ? R.string.export_failed : R.string.export_partial);
-                    new AlertDialog.Builder(activity).setTitle(R.string.exception_title)
-                            .setMessage(errors.isEmpty() ? summary : summary + "\n\n" + errors)
-                            .setPositiveButton(R.string.dialog_button_confirm, null).show();
-                } else {
-                    FileItem file = files.get(0);
-                    String path = files.size() > 1 ? SPUtil.getDisplayingExportPath(activity)
-                            : file.isDocumentFile() ? SPUtil.getDisplayingExportPath(activity) + "/" + file.getName()
-                            : file.getPath();
-                    ToastManager.showToast(activity, activity.getString(R.string.toast_export_complete) + " " + path, Toast.LENGTH_SHORT);
-                    if (share) new ShareSelectionDialog(activity, files).show();
-                }
-                if (listener != null) listener.onFinished();
+                TransferUi.center().finish(id, new TransferCenter.Outcome(cancelled, errors, files.size(), requested, files,
+                        () -> {
+                            if (activity.isFinishing() || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) return;
+                            if (cancelled) {
+                                ToastManager.showToast(activity, activity.getString(files.isEmpty()
+                                        ? R.string.export_cancelled : R.string.export_cancelled_kept), Toast.LENGTH_SHORT);
+                                return;
+                            }
+                            if (files.isEmpty() || files.size() != items.size() || !errors.isEmpty()) {
+                                String summary = activity.getString(files.isEmpty() ? R.string.export_failed : R.string.export_partial);
+                                new AlertDialog.Builder(activity).setTitle(R.string.exception_title)
+                                        .setMessage(errors.isEmpty() ? summary : summary + "\n\n" + errors)
+                                        .setPositiveButton(R.string.dialog_button_confirm, null).show();
+                            } else {
+                                FileItem file = files.get(0);
+                                String path = files.size() > 1 ? SPUtil.getDisplayingExportPath(activity)
+                                        : file.isDocumentFile() ? SPUtil.getDisplayingExportPath(activity) + "/" + file.getName()
+                                        : file.getPath();
+                                ToastManager.showToast(activity, activity.getString(R.string.toast_export_complete) + " " + path, Toast.LENGTH_SHORT);
+                                if (share) new ShareSelectionDialog(activity, files).show();
+                            }
+                            if (listener != null) listener.onFinished();
+                        }));
             }
         });
-        dialog.show();
         task.start();
     }
 
@@ -340,57 +340,37 @@ public class Global {
                 }
                 canCallImport = false;
                 dialog_duplication_wait.cancel();
-                final ImportingDialog importingDialog = new ImportingDialog(activity, total);
-                final ImportTask.ImportTaskCallback importTaskCallback = new ImportTask.ImportTaskCallback() {
+                final ImportTask importTask = new ImportTask(activity, importItems, approvedTrees, null);
+                final long id = TransferUi.center().begin(TransferCenter.Kind.IMPORT,
+                        activity.getString(R.string.dialog_import_title), activity, importTask::setInterrupted);
+                final String importText = activity.getString(R.string.dialog_import_msg);
+                importTask.setCallback(new ImportTask.ImportTaskCallback() {
                     @Override
                     public void onImportTaskStarted() {
                     }
 
                     @Override
                     public void onRefreshSpeed(long speed) {
-                        importingDialog.setSpeed(speed);
+                        TransferUi.center().update(id, -1, -1, null, null, speed);
                     }
 
                     @Override
                     public void onImportTaskProgress(@NonNull String writePath, long progress) {
-                        importingDialog.setProgress(progress);
-                        importingDialog.setCurrentWritingName(writePath);
+                        TransferUi.center().update(id, progress, total, null, importText + writePath, -1);
                     }
 
                     @Override
-                    public void onImportTaskFinished(@NonNull List<String> errorMessages) {
-                        importingDialog.cancel();
-                        if (callback != null) {
-                            StringBuilder stringBuilder = new StringBuilder();
-                            int i = 0;
-                            int unListed = Math.max(0, errorMessages.size() - 200);
-                            for (String s : errorMessages) {
-                                stringBuilder.append(s);
-                                stringBuilder.append("\n\n");
-                                i++;
-                                if (i >= 200 && unListed > 0) {
-                                    stringBuilder.append("+");
-                                    stringBuilder.append(unListed);
-                                    stringBuilder.append(activity.getResources().getString(R.string.dialog_import_duplicate_more));
-                                    break;
-                                }
-                            }
-                            callback.onImportFinished(stringBuilder.toString());
-                        }
-                    }
-                };
-                final ImportTask importTask = new ImportTask(activity, importItems, approvedTrees, importTaskCallback);
-                importingDialog.setButton(AlertDialog.BUTTON_NEGATIVE, activity.getResources().getString(R.string.word_stop), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        importTask.setInterrupted();
-                        importingDialog.cancel();
+                    public void onImportTaskFinished(@NonNull List<String> errorMessages, boolean cancelled) {
+                        final String message = joinImportErrors(activity, errorMessages);
+                        TransferUi.center().finish(id, new TransferCenter.Outcome(cancelled, message, 0, 0, null,
+                                () -> {
+                                    if (callback != null) callback.onImportFinished(message);
+                                }));
                     }
                 });
                 if (skipped || (duplication_infos.isEmpty() && checkFailures == 0)) {
                     // 仅用户明确跳过检查时允许覆盖；检查完整且无重复时仍不覆盖写入时才发现的同名文件。
                     importTask.setOverwriteConfirmed(skipped);
-                    importingDialog.show();
                     importTask.start();
                     return;
                 }
@@ -424,7 +404,6 @@ public class Global {
                             @Override
                             public void onClick(DialogInterface dialog, int which) {
                                 importTask.setOverwriteConfirmed(true);
-                                importingDialog.show();
                                 importTask.start();
                             }
                         })
@@ -468,6 +447,24 @@ public class Global {
         });
         dialog_duplication_wait.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         infoTask.start();
+    }
+
+    private static String joinImportErrors(@NonNull Activity activity, @NonNull List<String> errorMessages) {
+        StringBuilder stringBuilder = new StringBuilder();
+        int i = 0;
+        int unListed = Math.max(0, errorMessages.size() - 200);
+        for (String s : errorMessages) {
+            stringBuilder.append(s);
+            stringBuilder.append("\n\n");
+            i++;
+            if (i >= 200 && unListed > 0) {
+                stringBuilder.append("+");
+                stringBuilder.append(unListed);
+                stringBuilder.append(activity.getResources().getString(R.string.dialog_import_duplicate_more));
+                break;
+            }
+        }
+        return stringBuilder.toString();
     }
 
     public interface ImportTaskFinishedCallback {

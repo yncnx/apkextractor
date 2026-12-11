@@ -10,6 +10,7 @@ import android.view.Menu;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.github.ghmxr.apkextractor.Constants;
+import com.github.ghmxr.apkextractor.ui.TransferUi;
 import com.github.ghmxr.apkextractor.utils.SPUtil;
 
 import java.lang.reflect.Method;
@@ -34,6 +35,23 @@ public abstract class BaseActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         //AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_AUTO);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        TransferUi.attach(this, this::canShowTransfer);
+    }
+
+    @Override
+    protected void onStop() {
+        TransferUi.detach(this);
+        super.onStop();
+    }
+
+    /** 后台任务只向可见且未销毁的界面更新。 */
+    public boolean canShowTransfer() {
+        return !isFinishing() && (Build.VERSION.SDK_INT < 17 || !isDestroyed());
     }
 
     public void setIconEnable(Menu menu, boolean enable) {

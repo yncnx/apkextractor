@@ -69,7 +69,7 @@ public class ImportTask extends Thread {
     //    @Deprecated private final StringBuilder error_info = new StringBuilder();
     private final ArrayList<String> error_info_list = new ArrayList<>();
 
-    private final ImportTaskCallback callback;
+    private ImportTaskCallback callback;
     private FileItem restoredApk;
     private int apk_num = 0;
     private final java.util.concurrent.atomic.AtomicBoolean progressPending = new java.util.concurrent.atomic.AtomicBoolean();
@@ -109,9 +109,7 @@ public class ImportTask extends Thread {
 
     private void restoreAll() {
         if (!prepareRestoreTrees()) {
-            if (!isInterrupted && callback != null) Global.handler.post(() -> {
-                if (!isInterrupted) callback.onImportTaskFinished(error_info_list);
-            });
+            if (callback != null) Global.handler.post(() -> callback.onImportTaskFinished(error_info_list, isInterrupted));
             return;
         }
         for (ImportItem importItem : importItemArrayList) {
@@ -170,29 +168,28 @@ public class ImportTask extends Thread {
             //向全局列表添加本次导出的apk的引用内容，以避免重新刷新递归扫描
             Global.item_list.addAll(apkItems);
             Collections.sort(Global.item_list);
-
-            if (callback != null) Global.handler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (isInterrupted) return;
-                    callback.onImportTaskFinished(error_info_list);
+        }
+        if (callback != null) Global.handler.post(new Runnable() {
+            @Override
+            public void run() {
+                callback.onImportTaskFinished(error_info_list, isInterrupted);
+                if (isInterrupted) return;
 //                context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_IMPORT_ITEMS_LIST));
-                    context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_AVAILIBLE_STORAGE));
-                    context.sendBroadcast(new Intent(Constants.ACTION_REFILL_IMPORT_LIST));
-                    if (!isInterrupted && importItemArrayList.size() == 1 && error_info_list.isEmpty()) {
-                        if (restoredSet != null) {
-                            SplitSetInstaller.start(context, restoredSetPackage, restoredSet, restoredSetDigests);
-                        } else if (restoredApkCount == 1 && restoredApk != null) {
-                            PackageTransfer.install(context, restoredApk);
-                        } else if (restoredApkCount > 1) {
-                            // 多个彼此独立的 APK 不默认挑最后一个安装，由用户逐个选择。
-                            ToastManager.showToast(context, context.getString(R.string.split_restore_multiple_apks,
-                                    restoredApkCount), Toast.LENGTH_LONG);
-                        }
+                context.sendBroadcast(new Intent(Constants.ACTION_REFRESH_AVAILIBLE_STORAGE));
+                context.sendBroadcast(new Intent(Constants.ACTION_REFILL_IMPORT_LIST));
+                if (importItemArrayList.size() == 1 && error_info_list.isEmpty()) {
+                    if (restoredSet != null) {
+                        SplitSetInstaller.start(context, restoredSetPackage, restoredSet, restoredSetDigests);
+                    } else if (restoredApkCount == 1 && restoredApk != null) {
+                        PackageTransfer.install(context, restoredApk);
+                    } else if (restoredApkCount > 1) {
+                        // 多个彼此独立的 APK 不默认挑最后一个安装，由用户逐个选择。
+                        ToastManager.showToast(context, context.getString(R.string.split_restore_multiple_apks,
+                                restoredApkCount), Toast.LENGTH_LONG);
                     }
                 }
-            });
-        }
+            }
+        });
     }
 
     private void dealWithZipEntry(ImportItem importItem, ZipEntry zipEntry, InputStream input) throws Exception {
@@ -461,6 +458,10 @@ public class ImportTask extends Thread {
         this.isInterrupted = true;
     }
 
+    public void setCallback(ImportTaskCallback callback) {
+        this.callback = callback;
+    }
+
     private String getApkFileNameWithNum(String originName) {
         return originName.substring(0, originName.lastIndexOf(".")) + (apk_num > 0 ? apk_num : "") + ".apk";
     }
@@ -472,6 +473,6 @@ public class ImportTask extends Thread {
 
         void onImportTaskProgress(@NonNull String writePath, long progress);
 
-        void onImportTaskFinished(@NonNull List<String> errorMessages);
+        void onImportTaskFinished(@NonNull List<String> errorMessages, boolean cancelled);
     }
 }
