@@ -1,0 +1,51 @@
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+
+// 生成发布用的软件物料清单（CycloneDX 1.5 JSON），列出正式版运行时解析到的全部组件。
+// 用法：./gradlew -I .github/scripts/sbom.gradle :app:apkKitSbom
+allprojects { project ->
+    if (project.path != ':app') return
+    project.tasks.register('apkKitSbom') {
+        doLast {
+            def digest = { File file ->
+                def md = MessageDigest.getInstance('SHA-256')
+                file.withInputStream { input ->
+                    byte[] buffer = new byte[65536]
+                    int count
+                    while ((count = input.read(buffer)) != -1) md.update(buffer, 0, count)
+                }
+                md.digest().encodeHex().toString()
+            }
+            def classpath = project.configurations.releaseRuntimeClasspath
+            def modules = classpath.resolvedConfiguration.resolvedArtifacts.collect { artifact ->
+                def id = artifact.moduleVersion.id
+                [type: 'library', group: id.group, name: id.name, version: id.version,
+                 purl: "pkg:maven/${id.group}/${id.name}@${id.version}",
+                 hashes: [[alg: 'SHA-256', content: digest(artifact.file)]]]
+            }
+            // 本地 JAR 属于文件依赖，不在已解析构件列表里，需单独列出。
+            def localFiles = classpath.allDependencies.withType(org.gradle.api.artifacts.FileCollectionDependency).collect { dependency ->
+                dependency.files.collect { File file ->
+                    [type: 'file', name: file.name, version: 'local', hashes: [[alg: 'SHA-256', content: digest(file)]]]
+                }
+            }.flatten()
+            def components = (modules + localFiles).unique { it.purl ?: it.name }.sort { a, b -> (a.purl ?: a.name) <=> (b.purl ?: b.name) }
+            def bom = [
+                bomFormat  : 'CycloneDX',
+                specVersion: '1.5',
+                version    : 1,
+                metadata   : [component: [
+                    type   : 'application',
+                    group  : project.android.defaultConfig.applicationId,
+                    name   : 'apk-kit',
+                    version: project.android.defaultConfig.versionName
+                ]],
+                components : components
+            ]
+            def output = new File(project.buildDir, 'reports/apk-kit-sbom.cdx.json')
+            output.parentFile.mkdirs()
+            output.text = JsonOutput.prettyPrint(JsonOutput.toJson(bom)) + '\n'
+            println "SBOM: ${output} (${components.size()} components)"
+        }
+    }
+}

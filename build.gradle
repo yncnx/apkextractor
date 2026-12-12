@@ -9,3 +9,10 @@ plugins {
 task clean(type: Delete) {
     delete rootProject.buildDir
 }
+
+allprojects {
+    // 解析结果固定在 gradle.lockfile；校验和在 gradle/verification-metadata.xml。
+    dependencyLocking {
+        lockAllConfigurations()
+    }
+}

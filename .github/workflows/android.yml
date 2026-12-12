@@ -27,14 +27,13 @@ jobs:
         shell: bash
         run: '"$ANDROID_HOME/build-tools/30.0.3/aapt2" compile --dir app/src/main/res -o "$RUNNER_TEMP/apk-kit-resources.zip"'
 
-      - name: 校验并安装 Gradle 7.2
+      - name: 校验 Wrapper 与 Gradle 7.2 发行一致
         shell: bash
         run: |
-          archive="$RUNNER_TEMP/gradle-7.2-bin.zip"
-          curl --fail --location --silent --show-error --retry 3 --connect-timeout 15 --max-time 180 \
-            https://services.gradle.org/distributions/gradle-7.2-bin.zip -o "$archive"
-          printf '%s  %s\n' f581709a9c35e9cb92e16f585d2c4bc99b2b1a5f85d2badbd3dc6bff59e1e6dd "$archive" | sha256sum -c -
-          unzip -q "$archive" -d "$RUNNER_TEMP"
+          test -x gradlew
+          printf '%s  %s\n' 33ad4583fd7ee156f533778736fa1b4940bd83b433934d1cc4e9f608e99a6a89 gradle/wrapper/gradle-wrapper.jar | sha256sum -c -
+          grep -Fqx 'distributionSha256Sum=f581709a9c35e9cb92e16f585d2c4bc99b2b1a5f85d2badbd3dc6bff59e1e6dd' gradle/wrapper/gradle-wrapper.properties
+          grep -Fqx 'distributionUrl=https\://services.gradle.org/distributions/gradle-7.2-bin.zip' gradle/wrapper/gradle-wrapper.properties
 
       - name: 运行 Lint、单测并构建
         shell: bash
@@ -45,7 +44,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
             tasks+=(:app:assembleRelease)
           fi
-          "$RUNNER_TEMP/gradle-7.2/bin/gradle" --no-daemon --console=plain "${tasks[@]}"
+          ./gradlew --no-daemon --console=plain "${tasks[@]}"
 
       - name: 确认执行了单元测试
         shell: bash
@@ -62,6 +61,24 @@ jobs:
           if executed <= 0:
               raise SystemExit('未执行任何单元测试')
           PYTHON
+
+      - name: 生成软件物料清单
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: bash
+        run: |
+          export JAVA_HOME="${JAVA_HOME_11_X64:?需要 Runner 提供 JDK 11}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          ./gradlew --no-daemon --console=plain -I .github/scripts/sbom.gradle :app:apkKitSbom
+          test -s app/build/reports/apk-kit-sbom.cdx.json
+
+      - name: 暂存软件物料清单
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-kit-sbom
+          path: app/build/reports/apk-kit-sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 1
 
       - name: 验签调试 APK
         shell: bash
@@ -117,6 +134,12 @@ jobs:
           name: apk-kit-release-input
           path: ${{ runner.temp }}/release-input
 
+      - name: 下载同次构建的软件物料清单
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-kit-sbom
+          path: ${{ runner.temp }}/sbom
+
       - name: 安装 Android 构建工具
         shell: bash
         run: bash .github/scripts/setup-android-sdk.sh
@@ -130,6 +153,13 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_11_X64:?需要 Runner 提供 JDK 11}"
           export PATH="$JAVA_HOME/bin:$PATH"
           bash .github/scripts/sign-apk.sh
+
+      - name: 生成发行记录与校验文件
+        shell: bash
+        run: |
+          export JAVA_HOME="${JAVA_HOME_11_X64:?需要 Runner 提供 JDK 11}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash .github/scripts/write-release-record.sh "$RUNNER_TEMP/sbom/apk-kit-sbom.cdx.json"
 
       - name: 上传资产后发布
         env:
@@ -145,5 +175,7 @@ jobs:
           [[ "$tagged_commit" == "$(git rev-parse HEAD)" ]]
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "APK Kit $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
-            "$RUNNER_TEMP/release-output/APK-Kit-$GITHUB_REF_NAME.apk" "$RUNNER_TEMP/release-output/SHA256SUMS.txt"
+            "$RUNNER_TEMP/release-output/APK-Kit-$GITHUB_REF_NAME.apk" \
+            "$RUNNER_TEMP/release-output/APK-Kit-$GITHUB_REF_NAME.sbom.cdx.json" \
+            "$RUNNER_TEMP/release-output/BUILD-INFO.txt" "$RUNNER_TEMP/release-output/SHA256SUMS.txt"
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft=false
