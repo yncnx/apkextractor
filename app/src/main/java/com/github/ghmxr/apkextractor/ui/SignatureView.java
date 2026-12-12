@@ -22,6 +22,7 @@ public class SignatureView extends LinearLayout {
     private final TextView tv_md5;
     private final TextView tv_sha1;
     private final TextView tv_sha256;
+    private final TextView tv_signers_value;
 
     private final LinearLayout linearLayout_sub;
     private final LinearLayout linearLayout_iss;
@@ -53,6 +54,7 @@ public class SignatureView extends LinearLayout {
         tv_md5 = findViewById(R.id.detail_signature_md5_value);
         tv_sha1 = findViewById(R.id.detail_signature_sha1_value);
         tv_sha256 = findViewById(R.id.detail_signature_sha256_value);
+        tv_signers_value = findViewById(R.id.detail_signature_signers_value);
 
         linearLayout_sub = findViewById(R.id.detail_signature_sub);
         linearLayout_iss = findViewById(R.id.detail_signature_iss);
@@ -126,6 +128,10 @@ public class SignatureView extends LinearLayout {
 
     public LinearLayout getLinearLayout_sha256() {
         return linearLayout_sha256;
+    }
+
+    public TextView getTv_signers_value() {
+        return tv_signers_value;
     }
 
     public ViewGroup getRoot() {

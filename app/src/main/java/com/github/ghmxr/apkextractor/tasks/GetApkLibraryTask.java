@@ -7,10 +7,13 @@ import com.github.ghmxr.apkextractor.items.AppItem;
 import com.github.ghmxr.apkextractor.items.FileItem;
 import com.github.ghmxr.apkextractor.utils.CommonUtil;
 
+import java.io.File;
+import java.io.InputStream;
 import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -122,7 +125,7 @@ public class GetApkLibraryTask extends Thread {
             libraryInfo = caches_installed.get(appItem.getSourcePath());
             if (libraryInfo == null) {
                 try {
-                    libraryInfo = getLibraryInfo(appItem.getFileItem());
+                    libraryInfo = getLibraryInfoOfInstalledApp(appItem);
                     caches_installed.put(appItem.getSourcePath(), libraryInfo);
                 } catch (Exception e) {
                     e.printStackTrace();
@@ -155,7 +158,6 @@ public class GetApkLibraryTask extends Thread {
     }
 
     public static void clearOutsidePackageCache() {
-        caches_installed.clear();
         caches_outside_package.clear();
     }
 
@@ -165,38 +167,78 @@ public class GetApkLibraryTask extends Thread {
     }
 
     private LibraryInfo getLibraryInfo(FileItem file) throws Exception {
+        if (file.isFileInstance()) return getLibraryInfoOfFile(file.getFile());
         LibraryInfo libraryInfo = new LibraryInfo();
-        if (file.isFileInstance()) {
-            ZipFile zipFile = new ZipFile(file.getFile());
-            Enumeration<? extends ZipEntry> entries = zipFile.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry zipEntry = entries.nextElement();
-                if (zipEntry.isDirectory()) continue;
-                dealWithEntryName(zipEntry, libraryInfo);
+        InputStream input = file.getInputStream();
+        if (input == null) return libraryInfo;
+        ZipInputStream zipInputStream = new ZipInputStream(input);
+        try {
+            ZipEntry zipEntry;
+            // 每个条目都必须推进一次，目录条目也不例外。
+            while ((zipEntry = zipInputStream.getNextEntry()) != null) {
+                if (!zipEntry.isDirectory()) addEntry(zipEntry.getName(), zipEntry.getSize(), libraryInfo);
             }
-        } else if (file.isDocumentFile()) {
-            ZipInputStream zipInputStream = new ZipInputStream(file.getInputStream());
-            ZipEntry zipEntry = zipInputStream.getNextEntry();
-            while (zipEntry != null) {
-                if (zipEntry.isDirectory()) continue;
-                dealWithEntryName(zipEntry, libraryInfo);
-                zipEntry = zipInputStream.getNextEntry();
+        } finally {
+            try {
+                zipInputStream.close();
+            } finally {
+                input.close();
             }
         }
         return libraryInfo;
     }
 
-    private void dealWithEntryName(ZipEntry zipEntry, LibraryInfo libraryInfo) {
-        final String entryName = zipEntry.getName().replace("\\", "/");
-        for (LibraryType type : LibraryType.values()) {
-            if (entryName.toLowerCase().startsWith("lib/" + type.getName().toLowerCase())) {
-                Collection<LibraryItemInfo> libraryItemInfos = libraryInfo.libraries.get(type);
-                if (libraryItemInfos == null) {
-                    libraryItemInfos = new HashSet<>();
-                    libraryInfo.libraries.put(type, libraryItemInfos);
-                }
-                libraryItemInfos.add(new LibraryItemInfo(type, entryName.substring(entryName.lastIndexOf("/") + 1), zipEntry.getSize()));
+    private static LibraryInfo getLibraryInfoOfFile(File file) throws Exception {
+        LibraryInfo libraryInfo = new LibraryInfo();
+        ZipFile zipFile = new ZipFile(file);
+        try {
+            Enumeration<? extends ZipEntry> entries = zipFile.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry zipEntry = entries.nextElement();
+                if (!zipEntry.isDirectory()) addEntry(zipEntry.getName(), zipEntry.getSize(), libraryInfo);
             }
+        } finally {
+            // ZipFile 在 API 19 前没有实现 Closeable。
+            zipFile.close();
+        }
+        return libraryInfo;
+    }
+
+    private static LibraryInfo getLibraryInfoOfInstalledApp(AppItem appItem) throws Exception {
+        LibraryInfo libraryInfo = getLibraryInfoOfFile(new File(appItem.getSourcePath()));
+        for (String split : appItem.getSplitSourceDirs()) {
+            try {
+                for (Map.Entry<LibraryType, Collection<LibraryItemInfo>> entry
+                        : getLibraryInfoOfFile(new File(split)).libraries.entrySet()) {
+                    Collection<LibraryItemInfo> target = libraryInfo.libraries.get(entry.getKey());
+                    if (target == null) {
+                        libraryInfo.libraries.put(entry.getKey(), entry.getValue());
+                    } else {
+                        target.addAll(entry.getValue());
+                    }
+                }
+            } catch (Exception e) {
+                // 单个拆分包读不到不影响基础包的结果。
+                e.printStackTrace();
+            }
+        }
+        return libraryInfo;
+    }
+
+    /** 只有完整的 lib/<abi>/ 目录段才算该架构，x86_64 不会被算成 x86。 */
+    static void addEntry(String entryName, long size, LibraryInfo libraryInfo) {
+        if (entryName == null || libraryInfo == null) return;
+        final String name = entryName.replace('\\', '/');
+        if (name.endsWith("/") || !name.regionMatches(true, 0, "lib/", 0, 4)) return;
+        for (LibraryType type : LibraryType.values()) {
+            final String prefix = "lib/" + type.getName() + "/";
+            if (!name.regionMatches(true, 0, prefix, 0, prefix.length())) continue;
+            Collection<LibraryItemInfo> libraryItemInfos = libraryInfo.libraries.get(type);
+            if (libraryItemInfos == null) {
+                libraryItemInfos = new HashSet<>();
+                libraryInfo.libraries.put(type, libraryItemInfos);
+            }
+            libraryItemInfos.add(new LibraryItemInfo(type, name.substring(name.lastIndexOf('/') + 1), size));
         }
     }
 

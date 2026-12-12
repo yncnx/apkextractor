@@ -68,7 +68,7 @@ public class RefreshInstalledListTask extends Thread {
         Global.app_list.clear();
         Global.app_list.addAll(list_sum);//向全局list保存一个引用
         GetSignatureInfoTask.clearCache();
-        GetApkLibraryTask.clearOutsidePackageCache();
+        GetApkLibraryTask.clearAppLibraryCache();
         GetDataObbTask.clearDataObbSizeCache();
         GetPackageInfoViewTask.clearPackageInfoCache();
         HashTask.clearResultCache();

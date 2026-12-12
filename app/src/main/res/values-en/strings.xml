@@ -457,4 +457,11 @@
     <string name="data_obb_regrant">Grant again</string>
     <string name="zip_scan_failed">Cannot read the archive; nothing was produced.</string>
     <string name="import_cancelled">Import cancelled. Files already written are kept.</string>
+    <string name="activity_detail_signature_signers">Signers</string>
+    <string name="activity_detail_signature_signers_current">Current: %1$d</string>
+    <string name="activity_detail_signature_signers_history">, history: %1$d (rotated)</string>
+    <string name="activity_detail_signature_signers_unknown">No signature could be read; undetermined</string>
+    <string name="activity_detail_signature_note_title">Note</string>
+    <string name="activity_detail_signature_note">Signature details are shown for reference only; this is not a complete verification.</string>
+    <string name="activity_detail_signature_undetermined">Undetermined</string>
 </resources>

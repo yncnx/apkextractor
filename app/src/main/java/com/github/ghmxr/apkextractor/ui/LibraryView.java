@@ -68,16 +68,16 @@ public class LibraryView extends RelativeLayout {
     }
 
     public void setLibrary(AppItem appItem) {
-        refreshLibraryToView(appItem.getFileItem());
+        refreshLibraryToView(appItem, null);
     }
 
     public void setLibrary(ImportItem importItem) {
-        refreshLibraryToView(importItem.getFileItem());
+        refreshLibraryToView(null, importItem.getFileItem());
     }
 
-    private void refreshLibraryToView(FileItem fileItem) {
+    private void refreshLibraryToView(AppItem appItem, FileItem fileItem) {
         findViewById(R.id.detail_signature_root).setVisibility(VISIBLE);
-        new GetApkLibraryTask(fileItem, new GetApkLibraryTask.GetApkLibraryCallback() {
+        GetApkLibraryTask.GetApkLibraryCallback callback = new GetApkLibraryTask.GetApkLibraryCallback() {
             @SuppressLint("SetTextI18n")
             @Override
             public void onApkLibraryGet(GetApkLibraryTask.LibraryInfo libraryInfo) {
@@ -124,7 +124,8 @@ public class LibraryView extends RelativeLayout {
                     callback.onLibraryInfoFilled(libraryInfo);
                 }
             }
-        }).start();
+        };
+        (appItem != null ? new GetApkLibraryTask(appItem, callback) : new GetApkLibraryTask(fileItem, callback)).start();
     }
 
     private class LibraryViewListAdapter extends RecyclerView.Adapter<ViewHolder> {
